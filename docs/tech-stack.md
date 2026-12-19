@@ -1,0 +1,34 @@
+# dockyrs — Tech Stack
+
+## Core stack
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Language | Rust (stable) | Single binary, memory-safe, cross-platform |
+| UI / rendering | **iced** | Modern styled UI, theming, GPU rendering; chosen over egui for visual polish |
+| Windowing | `winit` (via iced) | X11, Wayland, macOS, Windows |
+| Config | `serde` + `toml` | Human-editable config file |
+| Async / IPC | `tokio` | File watching, IPC, plugin runtime |
+| Logging | `tracing` | Structured diagnostics |
+| Plugins | `wasmtime` (WASM) — provisional | Sandboxed, portable; revisit vs. native libs |
+| Packaging | `cargo-dist` / per-OS installers | Binaries for all 3 platforms |
+
+## Platform backends
+
+Shared code + per-OS implementations behind a `Platform` trait
+(app listing, window list/focus/minimize, workspaces, tray, hotkeys, badges).
+
+- **macOS** — `objc2` / `core-foundation` (NSWorkspace, Accessibility APIs)
+- **Windows** — `windows` crate (Win32 window enumeration, taskbar, tray, hotkeys)
+- **Linux / X11** — `x11rb` (EWMH windows, workspaces, hotkeys)
+- **Linux / Wayland** — `wlr-foreign-toplevel-management`, `xdg-desktop-portal`
+  GlobalShortcuts; fallbacks via portals. Most constrained — implement after X11.
+
+## Decisions
+
+- UI framework: **iced** (decided)
+- Language: **Rust** (decided)
+- Config format: **TOML** (decided)
+- Plugin model: WASM via `wasmtime` (provisional)
+- Sequencing: X11 backend first, then Wayland
+- macOS: notarization/signing required for Accessibility + updates
