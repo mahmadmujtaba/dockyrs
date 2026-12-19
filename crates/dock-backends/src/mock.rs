@@ -87,6 +87,16 @@ impl Platform for MockBackend {
   fn register_hotkeys(&self, _keys: &[Hotkey]) -> PlatformResult<()> {
     Ok(())
   }
+
+  fn capabilities(&self) -> Vec<Capability> {
+    vec![
+      Capability::WindowControl,
+      Capability::Workspaces,
+      Capability::Tray,
+      Capability::Hotkeys,
+      Capability::Events,
+    ]
+  }
 }
 
 #[cfg(test)]

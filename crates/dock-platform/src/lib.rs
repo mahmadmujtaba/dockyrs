@@ -1,6 +1,8 @@
 //! Shared platform types and the `Platform` trait that every OS backend implements.
 
 use std::fmt;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
 
 /// Opaque identifier for an application.
 pub type AppId = String;
@@ -69,6 +71,75 @@ pub enum WindowEvent {
   WorkspaceChanged(WorkspaceId),
 }
 
+/// A capability the backend can provide on the current session.
+///
+/// Wayland sessions vary widely (wlroots compositors, GNOME/KDE portals,
+/// Cinnamon/XWayland...). Backends probe what is available and report it here;
+/// the core and UI degrade gracefully using `Platform::capabilities`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Capability {
+  /// Window enumeration, focus and minimize.
+  WindowControl,
+  /// Virtual desktops / workspaces.
+  Workspaces,
+  /// System tray items.
+  Tray,
+  /// Global hotkeys.
+  Hotkeys,
+  /// Live window/app events.
+  Events,
+}
+
+/// Thread-safe event queue a backend pushes `WindowEvent`s into and the core
+/// drains from.
+#[derive(Clone)]
+pub struct EventChannel {
+  tx: Sender<WindowEvent>,
+  rx: std::sync::Arc<Mutex<Receiver<WindowEvent>>>,
+}
+
+impl EventChannel {
+  pub fn new() -> Self {
+    let (tx, rx) = mpsc::channel();
+    Self {
+      tx,
+      rx: std::sync::Arc::new(Mutex::new(rx)),
+    }
+  }
+
+  /// Sender handle, cheap to clone into backend threads/tasks.
+  pub fn sender(&self) -> EventSender {
+    EventSender {
+      tx: self.tx.clone(),
+    }
+  }
+
+  /// Drain all currently queued events.
+  pub fn drain(&self) -> Vec<WindowEvent> {
+    let rx = self.rx.lock().expect("event channel mutex poisoned");
+    rx.try_iter().collect()
+  }
+}
+
+impl Default for EventChannel {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+/// Clonable sender for pushing events from backend callbacks/threads.
+#[derive(Clone)]
+pub struct EventSender {
+  tx: Sender<WindowEvent>,
+}
+
+impl EventSender {
+  pub fn send(&self, event: WindowEvent) {
+    // A dropped receiver is harmless: the core stopped listening.
+    let _ = self.tx.send(event);
+  }
+}
+
 /// Errors returned by platform operations.
 #[derive(Debug)]
 pub enum PlatformError {
@@ -109,4 +180,38 @@ pub trait Platform: Send + Sync {
 
   // Hotkeys
   fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()>;
+
+  /// Capabilities available on the current session.
+  fn capabilities(&self) -> Vec<Capability> {
+    Vec::new()
+  }
+
+  /// Drain queued `WindowEvent`s produced by the backend.
+  fn poll_events(&self) -> Vec<WindowEvent> {
+    Vec::new()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn event_channel_drains_queued_events() {
+    let channel = EventChannel::new();
+    let sender = channel.sender();
+    sender.send(WindowEvent::WindowFocused(1));
+    sender.send(WindowEvent::WindowClosed(2));
+
+    let drained = channel.drain();
+    assert_eq!(drained.len(), 2);
+    assert!(channel.drain().is_empty());
+  }
+
+  #[test]
+  fn event_channel_sender_is_send() {
+    fn assert_send<T: Send + Sync>() {}
+    assert_send::<EventSender>();
+    assert_send::<EventChannel>();
+  }
 }

@@ -8,6 +8,9 @@ use dock_platform::*;
 
 pub mod mock;
 
+#[cfg(feature = "linux-wayland")]
+pub mod wayland;
+
 /// Select the backend for the current OS and enabled features.
 ///
 /// Returns an error when the current OS has no enabled backend, so the binary
@@ -59,12 +62,7 @@ fn select() -> PlatformResult<Box<dyn Platform>> {
 ///
 /// One of these is replaced by a real implementation per platform as work
 /// progresses; the rest keep the workspace compiling.
-#[cfg(any(
-  feature = "linux-wayland",
-  feature = "linux-x11",
-  feature = "macos",
-  feature = "windows"
-))]
+#[cfg(any(feature = "linux-x11", feature = "macos", feature = "windows"))]
 macro_rules! stub_backend {
   ($module:ident, $name:ident) => {
     pub mod $module {
@@ -110,13 +108,17 @@ macro_rules! stub_backend {
         fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()> {
           self.inner.register_hotkeys(keys)
         }
+        fn capabilities(&self) -> Vec<Capability> {
+          self.inner.capabilities()
+        }
+        fn poll_events(&self) -> Vec<WindowEvent> {
+          self.inner.poll_events()
+        }
       }
     }
   };
 }
 
-#[cfg(feature = "linux-wayland")]
-stub_backend!(wayland, WaylandBackend);
 #[cfg(feature = "linux-x11")]
 stub_backend!(x11, X11Backend);
 #[cfg(feature = "macos")]
