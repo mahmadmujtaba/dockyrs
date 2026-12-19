@@ -8,6 +8,9 @@
 use dock_core::state::{AppState, DockItem};
 
 #[cfg(feature = "ui")]
+mod dock_app;
+
+#[cfg(feature = "ui")]
 mod dock_view;
 
 #[cfg(feature = "ui")]
@@ -23,236 +26,45 @@ pub use dock_view::{
 #[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
 
-/// Run the iced dock view showing entries with running indicators (C-3, C-7),
-/// auto-hide visibility (C-4), and window previews (C-6).
+/// Run the real dock window: borderless, transparent, always-on-top, edge-pinned,
+/// with icon rendering, hover magnification and click-to-launch/focus.
 #[cfg(feature = "ui")]
-pub fn run_dock(state: AppState) -> iced::Result {
-  struct DockApp {
-    entries: Vec<DockEntryView>,
-    auto_hide: dock_core::layout::AutoHide,
-    hover: dock_core::preview::HoverState,
-    previews: std::collections::HashMap<String, Vec<dock_core::preview::Preview>>,
-    /// The app whose window list is exposed, with its windows (C-7).
-    exposed: Option<(String, Vec<(dock_platform::WindowId, String)>)>,
-    /// Index of the hovered dock icon for magnification (C-8).
-    hovered_index: Option<usize>,
-    /// Magnification parameters (C-8).
-    magnify: dock_core::animation::MagnifyConfig,
-    /// Eased magnification amount 0..1 (C-8).
-    magnify_amount: dock_core::animation::Animation,
-    /// Drag-and-drop state (C-9).
-    drag: dock_core::drag::DragState,
-    /// Workspace switcher entries (N-1).
-    workspaces: Vec<WorkspaceEntryView>,
-    /// App switcher state (N-3).
-    switcher: dock_core::switcher::Switcher,
-    /// Minimize animation (N-4).
-    minimize_anim: dock_core::animation::MinimizeAnim,
+pub fn run_dock(state: AppState, platform: Box<dyn dock_platform::Platform>) -> iced::Result {
+  let settings = dock_app::dock_window_settings(&state.config);
+  // The app is stateful; boot once with `application`.
+  struct App {
+    inner: dock_app::DockApp,
   }
-  impl DockApp {
-    fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
-      match msg {
-        DockMessage::Pointer { zone, delta_ms } => {
-          self.auto_hide.advance(zone, delta_ms);
-        }
-        DockMessage::Hover(app) => {
-          self.hover.hover(app);
-        }
-        DockMessage::HoverAdvanced(delta_ms) => {
-          self.hover.advance(delta_ms);
-        }
-        DockMessage::PreviewFocus(_) | DockMessage::PreviewMinimize(_) => {
-          // Commands are dispatched by the host (see dock-core Message).
-        }
-        DockMessage::ExposeWindows(app, windows) => {
-          self.exposed = if app.is_empty() {
-            None
-          } else {
-            Some((app, windows))
-          };
-        }
-        DockMessage::WindowActivated(_) | DockMessage::WindowMinimized(_) => {
-          self.exposed = None;
-        }
-        DockMessage::HoverIndex(index) => {
-          self.hovered_index = index;
-          // Ease magnification in when hovering, out when leaving.
-          self
-            .magnify_amount
-            .set_target(if index.is_some() { 1.0 } else { 0.0 });
-        }
-        DockMessage::Tick(delta_ms) => {
-          self.magnify_amount.advance(delta_ms);
-        }
-        DockMessage::DragStart { app, from, pinned } => {
-          self.drag.start(app, from, pinned);
-        }
-        DockMessage::DragHover {
-          index,
-          pinned_count,
-        } => {
-          self.drag.hover(index, pinned_count);
-        }
-        DockMessage::DragHoverNone => self.drag.hover_none(),
-        DockMessage::DragCancel => self.drag.cancel(),
-        DockMessage::DragDrop => {
-          // The host applies the resulting reorder/pin message via dock-core.
-          let _ = self.drag.drop_item();
-        }
-        DockMessage::SelectWorkspace(_) => {
-          // The host dispatches Command::SwitchWorkspace.
-        }
-        DockMessage::SwitcherOpen(entries) => self.switcher.open(entries),
-        DockMessage::SwitcherNext => self.switcher.next(),
-        DockMessage::SwitcherPrev => self.switcher.prev(),
-        DockMessage::SwitcherConfirm => {
-          let _ = self.switcher.confirm();
-        }
-        DockMessage::SwitcherConfirmWindow(_id) => {
-          let _ = self.switcher.confirm();
-        }
-        DockMessage::SwitcherCancel => self.switcher.cancel(),
-        DockMessage::MinimizeTick(delta) => {
-          self.minimize_anim.advance(delta);
-        }
-      }
-      iced::Task::none()
+  impl App {
+    fn update(&mut self, msg: dock_app::DockAppMessage) -> iced::Task<dock_app::DockAppMessage> {
+      self.inner.update(msg)
     }
-    fn view(&self) -> iced::Element<'_, DockMessage> {
-      let switcher = view_workspace_switcher(&self.workspaces, DockMessage::SelectWorkspace);
-      // N-3: app switcher overlay when open.
-      if self.switcher.open {
-        let overlay = view_app_switcher(
-          &self.switcher.entries,
-          self.switcher.index,
-          DockMessage::SwitcherConfirmWindow,
-        );
-        return iced::widget::column![overlay].into();
-      }
-      let dock = view_dock_magnified(
-        &self.entries,
-        self.auto_hide.is_visible(),
-        self.hovered_index,
-        self.magnify,
-        self.magnify_amount.value,
-      );
-      // C-7: window list for an exposed multi-window app.
-      if let Some((app, windows)) = &self.exposed {
-        let count = self
-          .entries
-          .iter()
-          .find(|e| &e.id == app)
-          .map(|e| e.window_count)
-          .unwrap_or(windows.len());
-        if window_list_visible(count, true) {
-          let list = view_window_list::<DockMessage>(
-            windows,
-            DockMessage::WindowActivated,
-            DockMessage::WindowMinimized,
-          );
-          return iced::widget::column![list, dock].into();
-        }
-      }
-      if previews_visible(&self.hover) {
-        if let Some(app) = &self.hover.app {
-          if let Some(previews) = self.previews.get(app) {
-            let list = view_preview_list::<DockMessage>(
-              previews,
-              DockMessage::PreviewFocus,
-              DockMessage::PreviewMinimize,
-            );
-            return iced::widget::column![switcher, list, dock].into();
-          }
-        }
-      }
-      iced::widget::column![switcher, dock].into()
+    fn view(&self) -> iced::Element<'_, dock_app::DockAppMessage> {
+      self.inner.view()
+    }
+    fn subscription(&self) -> iced::Subscription<dock_app::DockAppMessage> {
+      // Drive the magnification animation at ~60fps via ticks.
+      iced::time::every(std::time::Duration::from_millis(16))
+        .map(|_| dock_app::DockAppMessage::Tick(16.0))
     }
   }
-  let entries = build_entries(&state);
-  let auto_hide = dock_core::layout::AutoHide::new(state.config.dock.auto_hide);
+  let state_cell = std::cell::RefCell::new(Some(state));
+  let platform_cell = std::cell::RefCell::new(Some(platform));
   let boot = move || {
+    let state = state_cell.borrow_mut().take().expect("boot once");
+    let platform = platform_cell.borrow_mut().take().expect("platform once");
     (
-      DockApp {
-        entries: entries.clone(),
-        auto_hide: auto_hide.clone(),
-        hover: dock_core::preview::HoverState::default(),
-        previews: std::collections::HashMap::new(),
-        exposed: None,
-        hovered_index: None,
-        magnify: dock_core::animation::MagnifyConfig::default(),
-        magnify_amount: dock_core::animation::Animation::new(0.0, 150.0),
-        drag: dock_core::drag::DragState::new(),
-        workspaces: build_workspaces(&state),
-        switcher: dock_core::switcher::Switcher::new(),
-        minimize_anim: dock_core::animation::MinimizeAnim::new(200.0),
+      App {
+        inner: dock_app::DockApp::new(state, platform),
       },
       iced::Task::none(),
     )
   };
-  iced::application(boot, DockApp::update, DockApp::view)
+  iced::application(boot, App::update, App::view)
+    .subscription(App::subscription)
     .title("dockyrs")
-    .window_size((480.0, 140.0))
+    .window(settings)
     .run()
-}
-
-#[cfg(feature = "ui")]
-#[derive(Debug, Clone)]
-pub enum DockMessage {
-  /// Pointer moved; advance auto-hide visibility (C-4).
-  Pointer {
-    zone: dock_core::layout::PointerZone,
-    delta_ms: u64,
-  },
-  /// The user hovered an app (or left all apps) (C-6).
-  Hover(Option<String>),
-  /// Time advanced while hovering, to reveal previews within budget (C-6).
-  HoverAdvanced(u64),
-  /// Click a preview -> focus that window (C-6).
-  PreviewFocus(dock_platform::WindowId),
-  /// Click a preview's minimize control (C-6).
-  PreviewMinimize(dock_platform::WindowId),
-  /// Expose an app's windows (C-7); empty app clears it.
-  ExposeWindows(String, Vec<(dock_platform::WindowId, String)>),
-  /// Pick a window from the exposed list (C-7).
-  WindowActivated(dock_platform::WindowId),
-  /// Minimize a window from the exposed list (C-7).
-  WindowMinimized(dock_platform::WindowId),
-  /// Hovered dock icon index for magnification (C-8).
-  HoverIndex(Option<usize>),
-  /// Advance animations by `delta_ms` (C-8).
-  Tick(f64),
-  /// Begin dragging an item (C-9).
-  DragStart {
-    app: String,
-    from: usize,
-    pinned: bool,
-  },
-  /// Pointer moved over a dock slot while dragging (C-9).
-  DragHover {
-    index: usize,
-    pinned_count: usize,
-  },
-  /// Pointer left the dock while dragging (C-9).
-  DragHoverNone,
-  /// Cancel the drag (C-9).
-  DragCancel,
-  /// Drop the dragged item (C-9).
-  DragDrop,
-  /// Switch to a workspace (N-1).
-  SelectWorkspace(u64),
-  /// Open the app switcher with the given window list (N-3).
-  SwitcherOpen(Vec<dock_core::switcher::SwitcherEntry>),
-  /// Cycle the app switcher highlight (N-3).
-  SwitcherNext,
-  SwitcherPrev,
-  /// Confirm the highlighted app-switcher window (N-3).
-  SwitcherConfirm,
-  /// Pick a specific window from the app switcher (N-3).
-  SwitcherConfirmWindow(dock_platform::WindowId),
-  /// Cancel the app switcher (N-3).
-  SwitcherCancel,
-  /// Advance the minimize animation (N-4).
-  MinimizeTick(f64),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).
@@ -321,6 +133,8 @@ pub struct DockEntryView {
   pub id: String,
   pub name: String,
   pub icon: Option<String>,
+  /// Resolved icon file path (from the freedesktop icon theme) for rendering.
+  pub icon_path: Option<std::path::PathBuf>,
   pub pinned: bool,
   pub running: bool,
   pub window_count: usize,
@@ -513,10 +327,17 @@ pub fn launcher_entries(state: &AppState, query: &str) -> Vec<LauncherEntryView>
 
 fn entry_from_item(state: &AppState, item: DockItem) -> DockEntryView {
   let badge = state.badges.get(&item.app.id).copied().unwrap_or(0);
+  let icon_path = item
+    .app
+    .icon
+    .as_deref()
+    .and_then(dock_core::icons::resolve_icon)
+    .or_else(|| dock_core::icons::resolve_icon(&item.app.id));
   DockEntryView {
     id: item.app.id,
     name: item.app.name,
     icon: item.app.icon,
+    icon_path,
     pinned: item.pinned,
     running: item.running,
     window_count: item.window_count,

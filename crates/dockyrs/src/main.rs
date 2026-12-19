@@ -41,7 +41,7 @@ fn main() {
   }
 
   if args.iter().any(|a| a == "--dock") {
-    run_dock_ui(state, &config_path);
+    run_dock_ui(state, backend, &config_path);
     return;
   }
 
@@ -575,7 +575,7 @@ fn run_previews(backend: &dyn Platform, state: &mut AppState, query: &str) {
 }
 
 /// Run the graphical dock view (requires the `ui` feature).
-fn run_dock_ui(state: AppState, config_path: &std::path::Path) {
+fn run_dock_ui(state: AppState, backend: Box<dyn Platform>, config_path: &std::path::Path) {
   // R-5: the long-lived dock holds the single-instance lock.
   let _lock = match acquire_single_instance(config_path) {
     Some(lock) => lock,
@@ -587,13 +587,14 @@ fn run_dock_ui(state: AppState, config_path: &std::path::Path) {
   };
   #[cfg(feature = "ui")]
   {
-    if let Err(e) = dock_ui::run_dock(state) {
+    if let Err(e) = dock_ui::run_dock(state, backend) {
       eprintln!("dock ui error: {e}");
       std::process::exit(1);
     }
   }
   #[cfg(not(feature = "ui"))]
   {
+    let _ = backend;
     let _ = &state;
     eprintln!("built without the `ui` feature; run with --features ui");
     std::process::exit(2);

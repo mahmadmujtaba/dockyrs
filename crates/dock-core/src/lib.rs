@@ -5,6 +5,7 @@ pub mod animation;
 pub mod command;
 pub mod config;
 pub mod drag;
+pub mod icons;
 pub mod instance;
 pub mod keyboard;
 pub mod layout;

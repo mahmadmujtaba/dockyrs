@@ -262,6 +262,7 @@ mod tests {
       id: "a".into(),
       name: "A".into(),
       icon: None,
+      icon_path: None,
       pinned: false,
       running,
       window_count,
