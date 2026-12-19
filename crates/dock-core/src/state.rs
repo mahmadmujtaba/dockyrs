@@ -295,7 +295,11 @@ mod tests {
       previews: vec![crate::preview::Preview {
         window: 7,
         title: "Tab 1".into(),
-        thumbnail: Some(vec![1, 2, 3]),
+        thumbnail: Some(dock_platform::Thumbnail {
+          width: 1,
+          height: 1,
+          rgba: vec![255, 0, 0, 255],
+        }),
       }],
     });
     assert_eq!(state.previews["firefox"].len(), 1);

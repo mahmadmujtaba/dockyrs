@@ -3,7 +3,7 @@
 
 use crate::DockEntryView;
 use dock_core::preview::{HoverState, Preview};
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, image, row, text};
 use iced::{Alignment, Element, Length};
 
 /// Whether previews for the hovered app should be shown now (C-6).
@@ -21,13 +21,20 @@ pub fn view_preview_list<'a, M: 'static + Clone>(
 ) -> Element<'a, M> {
   let mut items = row![].spacing(8);
   for preview in previews {
+    let mut card = column![].spacing(2).align_x(Alignment::Center);
+    // Thumbnail image when capture succeeded (C-6).
+    if let Some(thumb) = &preview.thumbnail {
+      let handle = image::Handle::from_rgba(thumb.width, thumb.height, thumb.rgba.clone());
+      card = card.push(image(handle).width(Length::Fixed(160.0)));
+    }
+
     let title = text(&preview.title).size(11);
     let focus = button(title).on_press(on_focus(preview.window));
     let minimize = button(text("–").size(11))
       .padding(2)
       .on_press(on_minimize(preview.window));
     items = items.push(
-      column![focus, minimize]
+      column![card, focus, minimize]
         .spacing(2)
         .align_x(Alignment::Center),
     );

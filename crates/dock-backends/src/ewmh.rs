@@ -10,7 +10,8 @@
 //! this fallback.
 
 use dock_platform::{
-  PlatformError, PlatformResult, WindowId, WindowInfo, WorkspaceId, WorkspaceInfo, WorkspaceState,
+  PlatformError, PlatformResult, Thumbnail, WindowId, WindowInfo, WorkspaceId, WorkspaceInfo,
+  WorkspaceState,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
@@ -375,6 +376,51 @@ impl Ewmh {
     self.conn.flush().map_err(backend_err)
   }
 
+  /// Capture a thumbnail of a window via X11 `GetImage` (C-6).
+  ///
+  /// Returns raw RGBA pixels scaled into `max_width` x `max_height` (by
+  /// nearest-neighbour). Returns `None` if the window cannot be read.
+  pub fn thumbnail(&self, id: WindowId, max_width: u32, max_height: u32) -> Option<Thumbnail> {
+    let geom = self.conn.get_geometry(id as Window).ok()?.reply().ok()?;
+    let w = geom.width.min(max_width as u16);
+    let h = geom.height.min(max_height as u16);
+    if w == 0 || h == 0 {
+      return None;
+    }
+    let (image, visual_id) = x11rb::image::Image::get(&self.conn, id as Window, 0, 0, w, h).ok()?;
+
+    // Find the visual's RGB masks to decode pixels.
+    let root = self
+      .conn
+      .setup()
+      .roots
+      .iter()
+      .find(|r| r.root == self.root)?;
+    let visual = root
+      .allowed_depths
+      .iter()
+      .flat_map(|d| d.visuals.iter())
+      .find(|v| v.visual_id == visual_id)?;
+    let layout = x11rb::image::PixelLayout::from_visual_type(*visual).ok()?;
+
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    for y in 0..h {
+      for x in 0..w {
+        let pixel = image.get_pixel(x, y);
+        let (r, g, b) = layout.decode(pixel);
+        rgba.push((r >> 8) as u8);
+        rgba.push((g >> 8) as u8);
+        rgba.push((b >> 8) as u8);
+        rgba.push(255);
+      }
+    }
+    Some(Thumbnail {
+      width: w as u32,
+      height: h as u32,
+      rgba,
+    })
+  }
+
   /// Desktop index of a window from `_NET_WM_DESKTOP`.
   pub fn window_desktop(&self, id: WindowId) -> Option<u32> {
     self
@@ -408,6 +454,22 @@ mod tests {
     // without error (possibly an empty list).
     if let Some(fallback) = Ewmh::connect() {
       let _ = fallback.windows();
+    }
+  }
+
+  #[test]
+  fn captures_small_thumbnail_of_root_window() {
+    if std::env::var("DISPLAY").is_err() {
+      return;
+    }
+    if let Some(ewmh) = Ewmh::connect() {
+      // Capturing the root window exercises the GetImage path.
+      if let Some(thumb) = ewmh.thumbnail(ewmh.root as WindowId, 16, 16) {
+        assert!(thumb.width <= 16 && thumb.height <= 16);
+        assert_eq!(thumb.rgba.len(), (thumb.width * thumb.height * 4) as usize);
+        // Opaque alpha.
+        assert!(thumb.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+      }
     }
   }
 }

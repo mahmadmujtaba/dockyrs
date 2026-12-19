@@ -182,6 +182,20 @@ impl Platform for WaylandBackend {
     ))
   }
 
+  fn thumbnail(
+    &self,
+    id: WindowId,
+    max_width: u32,
+    max_height: u32,
+  ) -> PlatformResult<Option<Thumbnail>> {
+    if let Some(fallback) = &self.x11_fallback {
+      return Ok(fallback.thumbnail(id, max_width, max_height));
+    }
+    Err(PlatformError::Unsupported(
+      "window capture is not available on this Wayland session".to_string(),
+    ))
+  }
+
   fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()> {
     if keys.is_empty() {
       return Ok(());
@@ -210,6 +224,9 @@ impl Platform for WaylandBackend {
     }
     if self.portal_hotkeys.is_some() {
       caps.push(Capability::Hotkeys);
+    }
+    if self.x11_fallback.is_some() {
+      caps.push(Capability::Previews);
     }
     caps
   }

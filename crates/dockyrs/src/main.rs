@@ -353,6 +353,7 @@ fn inspect_backend(backend: &dyn Platform) {
     Capability::Workspaces,
     Capability::Tray,
     Capability::Hotkeys,
+    Capability::Previews,
   ] {
     let mark = if caps.contains(&cap) { "yes" } else { "no" };
     println!("  {cap:?}: {mark}");

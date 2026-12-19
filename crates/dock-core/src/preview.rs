@@ -4,15 +4,15 @@
 //! The thumbnail image bytes are produced by the platform backend; the core
 //! only tracks which previews exist and the hover state.
 
-use dock_platform::WindowId;
+use dock_platform::{Thumbnail, WindowId};
 
 /// A single window preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
   pub window: WindowId,
   pub title: String,
-  /// Thumbnail image bytes (e.g. PNG) or `None` when capture was unavailable.
-  pub thumbnail: Option<Vec<u8>>,
+  /// Captured thumbnail (raw RGBA) or `None` when capture was unavailable.
+  pub thumbnail: Option<Thumbnail>,
 }
 
 /// Hover state for previews (C-6).
@@ -53,6 +53,20 @@ impl HoverState {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn preview_carries_optional_thumbnail() {
+    let p = Preview {
+      window: 1,
+      title: "t".into(),
+      thumbnail: Some(Thumbnail {
+        width: 1,
+        height: 1,
+        rgba: vec![255, 0, 0, 255],
+      }),
+    };
+    assert!(p.thumbnail.is_some());
+  }
 
   #[test]
   fn hover_reveals_previews_within_budget() {

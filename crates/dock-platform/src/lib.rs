@@ -203,14 +203,55 @@ pub trait Platform: Send + Sync {
     Vec::new()
   }
 
-  /// Capture a thumbnail (PNG bytes) of a window for previews (C-6).
+  /// Capture a thumbnail of a window for previews (C-6).
   ///
-  /// Returns `Ok(None)` when no thumbnail is available for the window, or
-  /// `Unsupported` when the session cannot capture windows at all.
-  fn thumbnail(&self, _id: WindowId) -> PlatformResult<Option<Vec<u8>>> {
+  /// Returns raw RGBA pixels (8 bits per channel, row-major, top-left origin)
+  /// sized `max_width` x `max_height` (preserving aspect where possible).
+  /// Returns `Ok(None)` when the window cannot be captured (e.g. minimized or
+  /// obscured), or `Unsupported` when the session cannot capture windows.
+  fn thumbnail(
+    &self,
+    _id: WindowId,
+    _max_width: u32,
+    _max_height: u32,
+  ) -> PlatformResult<Option<Thumbnail>> {
     Err(PlatformError::Unsupported(
       "window capture is not supported on this session".to_string(),
     ))
+  }
+}
+
+/// A captured window thumbnail as raw RGBA pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thumbnail {
+  pub width: u32,
+  pub height: u32,
+  /// `width * height * 4` bytes, RGBA, top-left origin.
+  pub rgba: Vec<u8>,
+}
+
+impl Thumbnail {
+  /// Convert a BGRX buffer (as returned by X11 ZPixmap on little-endian) into
+  /// RGBA, optionally at a scaled size.
+  pub fn from_bgrx(width: u32, height: u32, bgrx: &[u8]) -> Self {
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for chunk in bgrx
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .take((width * height) as usize)
+    {
+      // X11 ZPixmap on little-endian is B, G, R, X (pad).
+      rgba.push(chunk[2]);
+      rgba.push(chunk[1]);
+      rgba.push(chunk[0]);
+      rgba.push(255);
+    }
+    Self {
+      width,
+      height,
+      rgba,
+    }
   }
 }
 

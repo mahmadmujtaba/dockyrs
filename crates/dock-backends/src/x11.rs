@@ -102,12 +102,22 @@ impl Platform for X11Backend {
     Ok(())
   }
 
+  fn thumbnail(
+    &self,
+    id: WindowId,
+    max_width: u32,
+    max_height: u32,
+  ) -> PlatformResult<Option<Thumbnail>> {
+    Ok(self.ewmh.thumbnail(id, max_width, max_height))
+  }
+
   fn capabilities(&self) -> Vec<Capability> {
     let mut caps = vec![
       Capability::WindowControl,
       Capability::Workspaces,
       Capability::Events,
       Capability::Hotkeys,
+      Capability::Previews,
     ];
     if self.tray.is_some() {
       caps.push(Capability::Tray);
