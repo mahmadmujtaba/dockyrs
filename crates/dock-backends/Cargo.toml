@@ -20,6 +20,6 @@ linux-wayland = [
   "dep:x11rb",
   "dep:zbus",
 ]
-linux-x11 = []
+linux-x11 = ["dep:x11rb", "dep:zbus"]
 macos = []
 windows = []

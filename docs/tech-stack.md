@@ -20,7 +20,7 @@ Shared code + per-OS implementations behind a `Platform` trait
 
 - **macOS** — `objc2` / `core-foundation` (NSWorkspace, Accessibility APIs)
 - **Windows** — `windows` crate (Win32 window enumeration, taskbar, tray, hotkeys)
-- **Linux / X11** — `x11rb` (EWMH windows, workspaces, hotkeys)
+- **Linux / X11** — `x11rb` EWMH (windows, workspaces) + StatusNotifier tray over D-Bus; shares the `.desktop` app index and EWMH/tray modules with Wayland
 - **Linux / Wayland** — `wlr-foreign-toplevel-management` (wlroots compositors)
   with an EWMH-over-XWayland fallback (GNOME/KDE/Cinnamon) for window control
   and workspaces; StatusNotifierItem over D-Bus for the tray; no portable

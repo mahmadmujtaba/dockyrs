@@ -64,13 +64,13 @@ fn backend_err(e: impl std::fmt::Display) -> PlatformError {
 }
 
 /// EWMH-backed window control over XWayland.
-pub struct X11Fallback {
+pub struct Ewmh {
   conn: RustConnection,
   root: Window,
   atoms: Atoms,
 }
 
-impl X11Fallback {
+impl Ewmh {
   /// Connect to `$DISPLAY` and verify EWMH support (`_NET_CLIENT_LIST` exists).
   ///
   /// Returns `None` when there is no X display or the window manager does not
@@ -406,7 +406,7 @@ mod tests {
     }
     // In a Wayland session with XWayland this should connect and list windows
     // without error (possibly an empty list).
-    if let Some(fallback) = X11Fallback::connect() {
+    if let Some(fallback) = Ewmh::connect() {
       let _ = fallback.windows();
     }
   }

@@ -8,17 +8,24 @@ use dock_platform::*;
 
 pub mod mock;
 
+// Shared Linux modules, available under either Linux backend feature.
+#[cfg(any(feature = "linux-wayland", feature = "linux-x11"))]
+pub mod desktop;
+
+#[cfg(any(feature = "linux-wayland", feature = "linux-x11"))]
+pub mod ewmh;
+
+#[cfg(any(feature = "linux-wayland", feature = "linux-x11"))]
+pub mod tray;
+
 #[cfg(feature = "linux-wayland")]
 pub mod wayland;
 
+#[cfg(feature = "linux-x11")]
+pub mod x11;
+
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_toplevel;
-
-#[cfg(feature = "linux-wayland")]
-pub mod wayland_x11;
-
-#[cfg(feature = "linux-wayland")]
-pub mod wayland_tray;
 
 /// Select the backend for the current OS and enabled features.
 ///
@@ -71,7 +78,7 @@ fn select() -> PlatformResult<Box<dyn Platform>> {
 ///
 /// One of these is replaced by a real implementation per platform as work
 /// progresses; the rest keep the workspace compiling.
-#[cfg(any(feature = "linux-x11", feature = "macos", feature = "windows"))]
+#[cfg(any(feature = "macos", feature = "windows"))]
 macro_rules! stub_backend {
   ($module:ident, $name:ident) => {
     pub mod $module {
@@ -128,8 +135,6 @@ macro_rules! stub_backend {
   };
 }
 
-#[cfg(feature = "linux-x11")]
-stub_backend!(x11, X11Backend);
 #[cfg(feature = "macos")]
 stub_backend!(macos, MacosBackend);
 #[cfg(feature = "windows")]
