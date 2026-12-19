@@ -8,10 +8,49 @@
 use dock_core::state::{AppState, DockItem};
 
 #[cfg(feature = "ui")]
+mod dock_view;
+
+#[cfg(feature = "ui")]
 mod launcher;
 
 #[cfg(feature = "ui")]
+pub use dock_view::{shows_running_indicator, view_dock};
+
+#[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
+
+/// Run the iced dock view showing entries with running indicators (C-3, C-7).
+#[cfg(feature = "ui")]
+pub fn run_dock(state: AppState) -> iced::Result {
+  struct DockApp {
+    entries: Vec<DockEntryView>,
+  }
+  impl DockApp {
+    fn update(&mut self, _msg: DockMessage) -> iced::Task<DockMessage> {
+      iced::Task::none()
+    }
+    fn view(&self) -> iced::Element<'_, DockMessage> {
+      view_dock(&self.entries)
+    }
+  }
+  let entries = build_entries(&state);
+  let boot = move || {
+    (
+      DockApp {
+        entries: entries.clone(),
+      },
+      iced::Task::none(),
+    )
+  };
+  iced::application(boot, DockApp::update, DockApp::view)
+    .title("dockyrs")
+    .window_size((480.0, 96.0))
+    .run()
+}
+
+#[cfg(feature = "ui")]
+#[derive(Debug, Clone)]
+pub enum DockMessage {}
 
 /// Run the iced launcher for the given app state (features C-1, C-2).
 ///

@@ -66,22 +66,21 @@ impl Platform for WaylandBackend {
 
   fn list_windows(&self) -> PlatformResult<Vec<WindowInfo>> {
     if let Some(handle) = &self.toplevels {
-      return Ok(
-        handle
-          .toplevels()
-          .into_iter()
-          .map(|t| WindowInfo {
-            id: t.id,
-            app: t.app_id,
-            title: t.title,
-            minimized: t.minimized,
-            focused: t.activated,
-          })
-          .collect(),
-      );
+      let windows = handle
+        .toplevels()
+        .into_iter()
+        .map(|t| WindowInfo {
+          id: t.id,
+          app: t.app_id,
+          title: t.title,
+          minimized: t.minimized,
+          focused: t.activated,
+        })
+        .collect();
+      return Ok(self.index.normalize_windows(windows));
     }
     if let Some(fallback) = &self.x11_fallback {
-      return Ok(fallback.windows());
+      return Ok(self.index.normalize_windows(fallback.windows()));
     }
     Err(PlatformError::Unsupported(
       "window listing needs wlr-foreign-toplevel-management or EWMH over XWayland".to_string(),

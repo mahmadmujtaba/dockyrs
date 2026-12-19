@@ -16,6 +16,9 @@ pub struct DesktopEntry {
   pub name: String,
   pub icon: Option<String>,
   pub exec: Option<String>,
+  /// `StartupWMClass` from the desktop entry, when present. Maps a window's
+  /// WM_CLASS / app_id to this application (C-3 running detection).
+  pub startup_wm_class: Option<String>,
   pub no_display: bool,
 }
 
@@ -60,6 +63,61 @@ impl DesktopIndex {
       .ok_or_else(|| format!("unknown app: {id}"))?;
     launch_command(exec)
   }
+
+  /// Map a `WindowInfo`'s raw `app` (WM_CLASS / app_id) to a `.desktop` app id,
+  /// preserving the raw value when no match is found. (C-3 running detection.)
+  pub fn normalize_windows(
+    &self,
+    windows: Vec<dock_platform::WindowInfo>,
+  ) -> Vec<dock_platform::WindowInfo> {
+    windows
+      .into_iter()
+      .map(|mut w| {
+        if let Some(resolved) = self.resolve_app_id(&w.app) {
+          w.app = resolved;
+        }
+        w
+      })
+      .collect()
+  }
+
+  /// Resolve a window's app identifier (WM_CLASS or Wayland app_id) to a
+  /// `.desktop` app id.
+  ///
+  /// Tries, in order: exact id match, `StartupWMClass` match (case-insensitive),
+  /// then a normalized match against the id's final component (e.g.
+  /// `org.gnome.Calculator` ↔ `gnome-calculator`).
+  pub fn resolve_app_id(&self, window_app: &str) -> Option<String> {
+    if window_app.is_empty() {
+      return None;
+    }
+    if self.entries.contains_key(window_app) {
+      return Some(window_app.to_string());
+    }
+    let needle = normalize(window_app);
+    // StartupWMClass match.
+    if let Some(e) = self.entries.values().find(|e| {
+      e.startup_wm_class
+        .as_deref()
+        .is_some_and(|w| normalize(w) == needle)
+    }) {
+      return Some(e.id.clone());
+    }
+    // Normalized id / name match.
+    self
+      .entries
+      .values()
+      .find(|e| normalize(&e.id) == needle || normalize(&e.name) == needle)
+      .map(|e| e.id.clone())
+  }
+}
+
+/// Normalize an app identifier for loose matching: lowercase, strip non-alphanumerics.
+fn normalize(s: &str) -> String {
+  s.chars()
+    .filter(|c| c.is_ascii_alphanumeric())
+    .flat_map(|c| c.to_lowercase())
+    .collect()
 }
 
 /// XDG application directories, in precedence order.
@@ -116,6 +174,7 @@ pub fn parse_desktop_file(path: &Path, id: &str) -> Option<DesktopEntry> {
   let mut exec: Option<String> = None;
   let mut no_display = false;
   let mut hidden = false;
+  let mut startup_wm_class: Option<String> = None;
   let mut is_application = true;
 
   for line in text.lines() {
@@ -137,6 +196,7 @@ pub fn parse_desktop_file(path: &Path, id: &str) -> Option<DesktopEntry> {
       "NoDisplay" => no_display = value.trim() == "true",
       "Hidden" => hidden = value.trim() == "true",
       "Type" => is_application = value.trim() == "Application",
+      "StartupWMClass" => startup_wm_class = Some(value.trim().to_string()),
       _ => {}
     }
   }
@@ -152,6 +212,7 @@ pub fn parse_desktop_file(path: &Path, id: &str) -> Option<DesktopEntry> {
     name,
     icon,
     exec,
+    startup_wm_class,
     no_display,
   })
 }
@@ -213,5 +274,34 @@ mod tests {
   #[test]
   fn launch_command_rejects_empty() {
     assert!(launch_command("").is_err());
+  }
+
+  #[test]
+  fn parses_startup_wm_class_and_resolves() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-wmclass-{}", std::process::id()));
+    let apps = dir.join("applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::write(
+      apps.join("firefox.desktop"),
+      "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox\nStartupWMClass=firefox-esr\n",
+    )
+    .unwrap();
+
+    let mut entries = HashMap::new();
+    load_dir(&apps, &mut entries);
+    let index = DesktopIndex { entries };
+    assert_eq!(
+      index.entries["firefox"].startup_wm_class.as_deref(),
+      Some("firefox-esr")
+    );
+    // Resolve by StartupWMClass, by exact id, and by normalized name.
+    assert_eq!(
+      index.resolve_app_id("firefox-esr").as_deref(),
+      Some("firefox")
+    );
+    assert_eq!(index.resolve_app_id("firefox").as_deref(), Some("firefox"));
+    assert_eq!(index.resolve_app_id("FIREFOX").as_deref(), Some("firefox"));
+    assert_eq!(index.resolve_app_id("nonexistent"), None);
+    std::fs::remove_dir_all(&dir).ok();
   }
 }

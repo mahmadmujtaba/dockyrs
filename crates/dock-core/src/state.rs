@@ -59,24 +59,37 @@ impl AppState {
   }
 
   /// Build the ordered dock items: pinned apps first (in pinned order), then
-  /// running apps that are not pinned.
+  /// running apps (C-3) that are not pinned.
+  ///
+  /// A running app appears automatically even when it has no matching catalog
+  /// entry (its `AppInfo` is synthesized from the window's app id).
   pub fn dock_items(&self) -> Vec<DockItem> {
     let mut items: Vec<DockItem> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
     for pinned_id in &self.pinned {
-      if let Some(app) = self.apps.iter().find(|a| &a.id == pinned_id) {
-        let window_count = self.windows.iter().filter(|w| w.app == app.id).count();
-        items.push(DockItem {
-          app: app.clone(),
-          pinned: true,
-          running: window_count > 0,
-          window_count,
+      let app = self
+        .apps
+        .iter()
+        .find(|a| &a.id == pinned_id)
+        .cloned()
+        .unwrap_or_else(|| AppInfo {
+          id: pinned_id.clone(),
+          name: pinned_id.clone(),
+          icon: None,
         });
-        seen.push(app.id.clone());
-      }
+      let window_count = self.windows.iter().filter(|w| w.app == app.id).count();
+      items.push(DockItem {
+        app: app.clone(),
+        pinned: true,
+        running: window_count > 0,
+        window_count,
+      });
+      seen.push(app.id);
     }
 
+    // Running apps: known catalog entries first (in catalog order), then any
+    // window app ids that have no catalog entry.
     for app in &self.apps {
       if seen.contains(&app.id) {
         continue;
@@ -89,7 +102,25 @@ impl AppState {
           running: true,
           window_count,
         });
+        seen.push(app.id.clone());
       }
+    }
+    for window in &self.windows {
+      if window.app.is_empty() || seen.contains(&window.app) {
+        continue;
+      }
+      let window_count = self.windows.iter().filter(|w| w.app == window.app).count();
+      items.push(DockItem {
+        app: AppInfo {
+          id: window.app.clone(),
+          name: window.app.clone(),
+          icon: None,
+        },
+        pinned: false,
+        running: true,
+        window_count,
+      });
+      seen.push(window.app.clone());
     }
 
     items
@@ -212,6 +243,38 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn running_apps_appear_automatically() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetApps(vec![app("firefox"), app("terminal")]));
+    // No windows -> no running apps, no pinned -> empty dock.
+    assert!(state.dock_items().is_empty());
+
+    // A window opens -> the app appears automatically and is marked running.
+    state.update(Message::SetWindows(vec![win(1, "firefox")]));
+    let items = state.dock_items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].app.id, "firefox");
+    assert!(items[0].running);
+    assert_eq!(items[0].window_count, 1);
+
+    // A running app with no catalog entry still appears (synthesized info).
+    state.update(Message::SetWindows(vec![
+      win(1, "firefox"),
+      win(2, "unknown-app"),
+    ]));
+    let items = state.dock_items();
+    let unknown = items.iter().find(|i| i.app.id == "unknown-app").unwrap();
+    assert!(unknown.running);
+    assert_eq!(unknown.window_count, 1);
+
+    // Closing the window removes the running app again.
+    state.update(Message::WindowEvent(WindowEvent::WindowClosed(1)));
+    state.update(Message::WindowEvent(WindowEvent::WindowClosed(2)));
+    let items = state.dock_items();
+    assert!(!items.iter().any(|i| i.app.id == "firefox"));
   }
 
   #[test]

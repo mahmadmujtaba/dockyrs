@@ -39,7 +39,7 @@ impl Platform for X11Backend {
   }
 
   fn list_windows(&self) -> PlatformResult<Vec<WindowInfo>> {
-    Ok(self.ewmh.windows())
+    Ok(self.index.normalize_windows(self.ewmh.windows()))
   }
 
   fn workspaces(&self) -> PlatformResult<WorkspaceState> {

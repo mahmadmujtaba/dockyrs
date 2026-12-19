@@ -40,6 +40,11 @@ fn main() {
     return;
   }
 
+  if args.iter().any(|a| a == "--dock") {
+    run_dock_ui(state);
+    return;
+  }
+
   if let Some(pos) = args.iter().position(|a| a == "--launcher") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
     print_launcher(&state, query);
@@ -118,6 +123,23 @@ fn run_ui(state: AppState, config_path: PathBuf) {
   #[cfg(not(feature = "ui"))]
   {
     let _ = (&state, &config_path);
+    eprintln!("built without the `ui` feature; run with --features ui");
+    std::process::exit(2);
+  }
+}
+
+/// Run the graphical dock view (requires the `ui` feature).
+fn run_dock_ui(state: AppState) {
+  #[cfg(feature = "ui")]
+  {
+    if let Err(e) = dock_ui::run_dock(state) {
+      eprintln!("dock ui error: {e}");
+      std::process::exit(1);
+    }
+  }
+  #[cfg(not(feature = "ui"))]
+  {
+    let _ = &state;
     eprintln!("built without the `ui` feature; run with --features ui");
     std::process::exit(2);
   }
