@@ -50,9 +50,13 @@ pub fn run_dock(
       self.inner.view()
     }
     fn subscription(&self) -> iced::Subscription<DockAppMessage> {
-      // Drive animations at ~60fps.
-      let ticks =
-        iced::time::every(std::time::Duration::from_millis(16)).map(|_| DockAppMessage::Tick(16));
+      // Drive animations at ~60fps while something is animating; otherwise tick
+      // slowly (timers only) to keep idle CPU low.
+      let ticks = if self.inner.is_animating() {
+        iced::time::every(std::time::Duration::from_millis(16)).map(|_| DockAppMessage::Tick(16))
+      } else {
+        iced::time::every(std::time::Duration::from_millis(100)).map(|_| DockAppMessage::Tick(100))
+      };
       // Learn the dock window's id when it opens (needed to resize it).
       let opened = iced::window::open_events().map(DockAppMessage::WindowId);
       // React to the window being resized (e.g. scale change / hotplug).

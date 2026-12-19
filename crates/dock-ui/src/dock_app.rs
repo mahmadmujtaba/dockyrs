@@ -291,6 +291,15 @@ impl DockApp {
     )
   }
 
+  /// Whether anything is currently animating and needs the 60fps tick (C-8,
+  /// N-4, C-6 hover timer, C-4 auto-hide).
+  pub fn is_animating(&self) -> bool {
+    self.magnify_amount.is_animating()
+      || self.state.minimize_anim.is_animating()
+      || (self.hover_app.is_some() && self.hover_elapsed < PREVIEW_DELAY_MS)
+      || (self.state.config.dock.auto_hide && self.visible && !self.pointer_inside)
+  }
+
   pub fn update(&mut self, msg: DockAppMessage) -> Task<DockAppMessage> {
     let mut resize_to: Option<iced::Size> = None;
     match msg {
