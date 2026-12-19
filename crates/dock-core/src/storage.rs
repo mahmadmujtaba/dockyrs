@@ -77,4 +77,57 @@ mod tests {
     );
     std::fs::remove_dir_all(&dir).ok();
   }
+
+  #[test]
+  fn all_settings_survive_restart() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-cfg-all-{}", std::process::id()));
+    let path = dir.join("config.toml");
+    let mut cfg = Config::default();
+    cfg.dock.auto_hide = true;
+    cfg.dock.position = "top-right".into();
+    cfg.dock.pinned_apps = vec!["x".into(), "y".into(), "z".into()];
+    cfg.appearance.theme = "light".into();
+    cfg.appearance.icon_pack = "monochrome".into();
+    cfg.appearance.icon_size = 64;
+    cfg.appearance.spacing = 12;
+    cfg.appearance.blur = false;
+    cfg.appearance.transparency = 0.5;
+    cfg.set_position_for_display("HDMI-1", "bottom-left");
+    save_config(&path, &cfg).unwrap();
+
+    // Simulate a restart: reload from disk and compare everything.
+    let loaded = load_config(&path);
+    assert_eq!(loaded.dock, cfg.dock);
+    assert_eq!(loaded.appearance, cfg.appearance);
+    assert_eq!(loaded.position_for_display("HDMI-1"), "bottom-left");
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn corrupt_config_falls_back_to_defaults_without_crashing() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-cfg-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "this is not valid toml = = =").unwrap();
+    // R-4/R-6: a corrupt config must not crash; safe defaults are used.
+    let loaded = load_config(&path);
+    assert_eq!(loaded.dock.position, "bottom");
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn atomic_write_leaves_no_temp_file() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-cfg-atomic-{}", std::process::id()));
+    let path = dir.join("config.toml");
+    let cfg = Config::default();
+    save_config(&path, &cfg).unwrap();
+    // No leftover *.tmp next to the config (write-temp-then-rename is atomic).
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+      .unwrap()
+      .flatten()
+      .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("tmp"))
+      .collect();
+    assert!(leftovers.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+  }
 }

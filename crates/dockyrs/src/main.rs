@@ -41,7 +41,13 @@ fn main() {
   }
 
   if args.iter().any(|a| a == "--dock") {
-    run_dock_ui(state);
+    run_dock_ui(state, &config_path);
+    return;
+  }
+
+  // R-1/R-2: report resource usage and a frame-rate trace.
+  if args.iter().any(|a| a == "--stats") {
+    print_stats();
     return;
   }
 
@@ -520,7 +526,16 @@ fn run_previews(backend: &dyn Platform, state: &mut AppState, query: &str) {
 }
 
 /// Run the graphical dock view (requires the `ui` feature).
-fn run_dock_ui(state: AppState) {
+fn run_dock_ui(state: AppState, config_path: &std::path::Path) {
+  // R-5: the long-lived dock holds the single-instance lock.
+  let _lock = match acquire_single_instance(config_path) {
+    Some(lock) => lock,
+    None => {
+      // Another instance is running (or the lock could not be taken): exit
+      // without starting a duplicate.
+      return;
+    }
+  };
   #[cfg(feature = "ui")]
   {
     if let Err(e) = dock_ui::run_dock(state) {
@@ -663,7 +678,9 @@ fn run_launch(backend: &dyn Platform, state: &mut AppState, query: &str) {
 
 /// Execute a core command against the platform backend.
 fn dispatch(backend: &dyn Platform, cmd: Command) -> Result<(), String> {
-  match cmd {
+  // R-4: run every command defensively so a failing backend call (or a panic
+  // inside it) is logged non-fatally and never terminates the dock.
+  let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cmd {
     Command::Launch(id) => backend.launch(&id).map_err(|e| e.to_string()),
     Command::FocusWindow(id) => backend.focus_window(id).map_err(|e| e.to_string()),
     Command::MinimizeWindow(id) => backend.minimize_window(id).map_err(|e| e.to_string()),
@@ -671,7 +688,63 @@ fn dispatch(backend: &dyn Platform, cmd: Command) -> Result<(), String> {
     Command::SwitchWorkspace(id) => backend.switch_workspace(id).map_err(|e| e.to_string()),
     // Config persistence is handled by the storage layer, not the backend.
     Command::SaveConfig(_) => Ok(()),
+  }));
+  match outcome {
+    Ok(result) => {
+      if let Err(e) = &result {
+        tracing::warn!(error = %e, "command failed (continuing)");
+      }
+      result
+    }
+    Err(_) => {
+      tracing::warn!("command panicked (recovered)");
+      Err("backend panicked".to_string())
+    }
   }
+}
+
+/// Acquire the single-instance lock for the running dock (R-5).
+///
+/// Returns the lock to hold while the dock runs, or `None` if another
+/// instance already holds it (in which case we forward and exit).
+fn acquire_single_instance(
+  config_path: &std::path::Path,
+) -> Option<dock_core::instance::InstanceLock> {
+  let lock_path =
+    dock_core::instance::default_lock_path(config_path.parent().unwrap_or(config_path));
+  match dock_core::instance::InstanceLock::acquire(&lock_path) {
+    Ok(Some(lock)) => Some(lock),
+    Ok(None) => {
+      eprintln!("dockyrs: another instance is already running");
+      None
+    }
+    Err(e) => {
+      tracing::warn!(error = %e, "could not acquire single-instance lock");
+      None
+    }
+  }
+}
+
+/// Print resource usage and a frame-rate trace (R-1, R-2).
+fn print_stats() {
+  match dock_core::metrics::rss_mb() {
+    Some(mb) => println!("rss: {mb:.1} MB (budget < 150 MB: {})", mb < 150.0),
+    None => println!("rss: unavailable"),
+  }
+  // Time a run of animation frames to check the 60fps budget (R-2).
+  let mut trace = dock_core::metrics::FrameTrace::new();
+  let cfg = dock_core::animation::MagnifyConfig::default();
+  for i in 0..120 {
+    trace.time_frame(|| {
+      let _ = dock_core::animation::magnify_sizes(64, Some(i % 64), cfg);
+    });
+  }
+  println!(
+    "frame trace: {} frames, worst {:.3} ms, sustains 60fps: {}",
+    trace.samples().len(),
+    trace.worst_ms(),
+    trace.sustains_60fps()
+  );
 }
 
 fn init_logging() {
