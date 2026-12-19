@@ -7,5 +7,18 @@ license.workspace = true
 [dependencies]
 dock-core.workspace = true
 
+iced = { version = "0.14", optional = true, default-features = false, features = [
+  "tiny-skia",
+  "web-colors",
+  "thread-pool",
+  "linux-theme-detection",
+  "x11",
+  "wayland",
+] }
+
+[features]
+default = []
+ui = ["dep:iced"]
+
 [dev-dependencies]
 dock-platform.workspace = true

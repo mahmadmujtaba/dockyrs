@@ -7,6 +7,57 @@
 
 use dock_core::state::{AppState, DockItem};
 
+#[cfg(feature = "ui")]
+mod launcher;
+
+#[cfg(feature = "ui")]
+pub use launcher::{Launcher, LauncherMessage};
+
+/// Run the iced launcher for the given app state (feature C-1).
+///
+/// On selection it prints the chosen app id to stdout and exits, so a host can
+/// launch it.
+#[cfg(feature = "ui")]
+pub fn run_launcher(state: AppState) -> iced::Result {
+  use iced::application;
+
+  struct App {
+    launcher: Launcher,
+  }
+
+  impl App {
+    fn update(&mut self, msg: LauncherMessage) -> iced::Task<LauncherMessage> {
+      let (task, selected) = self.launcher.update(msg);
+      if let Some(id) = selected {
+        // Exit after printing so the host can launch the chosen app.
+        println!("{id}");
+        std::process::exit(0);
+      }
+      task
+    }
+
+    fn view(&self) -> iced::Element<'_, LauncherMessage> {
+      self.launcher.view()
+    }
+  }
+
+  let state = std::cell::RefCell::new(Some(state));
+  let boot = move || -> (App, iced::Task<LauncherMessage>) {
+    let state = state.borrow_mut().take().expect("boot called once");
+    (
+      App {
+        launcher: Launcher::new(state),
+      },
+      iced::Task::none(),
+    )
+  };
+
+  application(boot, App::update, App::view)
+    .title("dockyrs launcher")
+    .window_size((420.0, 560.0))
+    .run()
+}
+
 /// A render-ready representation of one dock entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockEntryView {

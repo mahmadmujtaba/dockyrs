@@ -35,6 +35,11 @@ fn main() {
   load_initial_state(backend.as_ref(), &mut state);
   tracing::info!(apps = state.apps.len(), "discovered apps");
 
+  if args.iter().any(|a| a == "--ui") {
+    run_ui(state);
+    return;
+  }
+
   if let Some(pos) = args.iter().position(|a| a == "--launcher") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
     print_launcher(&state, query);
@@ -99,6 +104,25 @@ fn main() {
 
   let entries = dock_ui::build_entries(&state);
   tracing::info!(entries = entries.len(), "dock ready");
+}
+
+/// Run the graphical launcher (requires the `ui` feature), then launch the
+/// chosen app.
+fn run_ui(state: AppState) {
+  #[cfg(feature = "ui")]
+  {
+    let _ = &state;
+    if let Err(e) = dock_ui::run_launcher(state) {
+      eprintln!("ui error: {e}");
+      std::process::exit(1);
+    }
+  }
+  #[cfg(not(feature = "ui"))]
+  {
+    let _ = &state;
+    eprintln!("built without the `ui` feature; run with --features ui");
+    std::process::exit(2);
+  }
 }
 
 /// Resolve an app id or unique-name query to an app id, exiting on failure.

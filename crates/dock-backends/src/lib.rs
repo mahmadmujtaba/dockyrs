@@ -33,6 +33,12 @@ pub mod wayland_toplevel;
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_hotkeys;
 
+#[cfg(feature = "macos")]
+pub mod macos;
+
+#[cfg(feature = "windows")]
+pub mod windows;
+
 /// Select the backend for the current OS and enabled features.
 ///
 /// Returns an error when the current OS has no enabled backend, so the binary
@@ -79,69 +85,3 @@ fn select() -> PlatformResult<Box<dyn Platform>> {
     "no backend feature enabled for this OS".to_string(),
   ))
 }
-
-/// Generate a backend that currently forwards to the mock implementation.
-///
-/// One of these is replaced by a real implementation per platform as work
-/// progresses; the rest keep the workspace compiling.
-#[cfg(any(feature = "macos", feature = "windows"))]
-macro_rules! stub_backend {
-  ($module:ident, $name:ident) => {
-    pub mod $module {
-      use dock_platform::*;
-
-      pub struct $name {
-        inner: crate::mock::MockBackend,
-      }
-
-      impl $name {
-        pub fn new() -> PlatformResult<Self> {
-          Ok(Self {
-            inner: crate::mock::MockBackend::new(),
-          })
-        }
-      }
-
-      impl Platform for $name {
-        fn list_apps(&self) -> PlatformResult<Vec<AppInfo>> {
-          self.inner.list_apps()
-        }
-        fn list_windows(&self) -> PlatformResult<Vec<WindowInfo>> {
-          self.inner.list_windows()
-        }
-        fn workspaces(&self) -> PlatformResult<WorkspaceState> {
-          self.inner.workspaces()
-        }
-        fn focus_window(&self, id: WindowId) -> PlatformResult<()> {
-          self.inner.focus_window(id)
-        }
-        fn minimize_window(&self, id: WindowId) -> PlatformResult<()> {
-          self.inner.minimize_window(id)
-        }
-        fn launch(&self, app: &AppId) -> PlatformResult<()> {
-          self.inner.launch(app)
-        }
-        fn quit_app(&self, app: &AppId) -> PlatformResult<()> {
-          self.inner.quit_app(app)
-        }
-        fn tray_items(&self) -> PlatformResult<Vec<TrayItem>> {
-          self.inner.tray_items()
-        }
-        fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()> {
-          self.inner.register_hotkeys(keys)
-        }
-        fn capabilities(&self) -> Vec<Capability> {
-          self.inner.capabilities()
-        }
-        fn poll_events(&self) -> Vec<WindowEvent> {
-          self.inner.poll_events()
-        }
-      }
-    }
-  };
-}
-
-#[cfg(feature = "macos")]
-stub_backend!(macos, MacosBackend);
-#[cfg(feature = "windows")]
-stub_backend!(windows, WindowsBackend);
