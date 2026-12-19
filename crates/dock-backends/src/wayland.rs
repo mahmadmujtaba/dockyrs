@@ -165,6 +165,8 @@ pub struct WaylandBackend {
   toplevels: Option<crate::wayland_toplevel::ToplevelHandle>,
   /// EWMH fallback over XWayland, used when `toplevels` is unavailable.
   x11_fallback: Option<crate::wayland_x11::X11Fallback>,
+  /// StatusNotifier tray over D-Bus, when a watcher exists.
+  tray: Option<crate::wayland_tray::Tray>,
 }
 
 impl WaylandBackend {
@@ -178,11 +180,13 @@ impl WaylandBackend {
     } else {
       None
     };
+    let tray = crate::wayland_tray::Tray::connect();
     Ok(Self {
       index,
       events,
       toplevels,
       x11_fallback,
+      tray,
     })
   }
 
@@ -275,19 +279,55 @@ impl Platform for WaylandBackend {
     launch_command(exec).map_err(PlatformError::Backend)
   }
 
-  fn quit_app(&self, _app: &AppId) -> PlatformResult<()> {
+  fn quit_app(&self, app: &AppId) -> PlatformResult<()> {
+    if let Some(handle) = &self.toplevels {
+      let windows: Vec<WindowId> = handle
+        .toplevels()
+        .into_iter()
+        .filter(|t| &t.app_id == app)
+        .map(|t| t.id)
+        .collect();
+      if windows.is_empty() {
+        return Err(PlatformError::Backend(format!("no windows for app: {app}")));
+      }
+      for id in windows {
+        handle.close(id);
+      }
+      return Ok(());
+    }
+    if let Some(fallback) = &self.x11_fallback {
+      let windows: Vec<WindowId> = fallback
+        .windows()
+        .into_iter()
+        .filter(|w| &w.app == app)
+        .map(|w| w.id)
+        .collect();
+      if windows.is_empty() {
+        return Err(PlatformError::Backend(format!("no windows for app: {app}")));
+      }
+      for id in windows {
+        fallback.close(id)?;
+      }
+      return Ok(());
+    }
     Err(PlatformError::Unsupported(
-      "quitting apps requires per-app window control".to_string(),
+      "quitting apps needs window control".to_string(),
     ))
   }
 
   fn tray_items(&self) -> PlatformResult<Vec<TrayItem>> {
+    if let Some(tray) = &self.tray {
+      return tray.items();
+    }
     Err(PlatformError::Unsupported(
-      "system tray needs StatusNotifierItem (not implemented yet)".to_string(),
+      "system tray needs a StatusNotifierWatcher on the session bus".to_string(),
     ))
   }
 
   fn register_hotkeys(&self, _keys: &[Hotkey]) -> PlatformResult<()> {
+    // No portable Wayland hotkey API: wlroots compositors configure binds in
+    // compositor config, and xdg-desktop-portal GlobalShortcuts is not present
+    // on Cinnamon (or older GNOME/KDE). Reported as a documented limitation.
     Err(PlatformError::Unsupported(
       "global hotkeys need xdg-desktop-portal GlobalShortcuts or compositor config".to_string(),
     ))
@@ -300,6 +340,9 @@ impl Platform for WaylandBackend {
     }
     if self.x11_fallback.is_some() {
       caps.push(Capability::Workspaces);
+    }
+    if self.tray.is_some() {
+      caps.push(Capability::Tray);
     }
     caps
   }
@@ -393,6 +436,15 @@ mod tests {
       let ws = backend.workspaces().expect("workspaces should load");
       assert!(!ws.all.is_empty());
       assert!(ws.current < ws.all.len() as u64);
+    }
+    // Tray items come from the StatusNotifier watcher when present.
+    if caps.contains(&Capability::Tray) {
+      assert!(backend.tray_items().is_ok());
+    } else {
+      assert!(matches!(
+        backend.tray_items().unwrap_err(),
+        PlatformError::Unsupported(_)
+      ));
     }
   }
 }

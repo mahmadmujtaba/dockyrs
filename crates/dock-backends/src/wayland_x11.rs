@@ -29,6 +29,7 @@ struct Atoms {
   current_desktop: u32,
   desktop_names: u32,
   wm_desktop: u32,
+  close_window: u32,
 }
 
 impl Atoms {
@@ -53,6 +54,7 @@ impl Atoms {
       current_desktop: intern("_NET_CURRENT_DESKTOP")?,
       desktop_names: intern("_NET_DESKTOP_NAMES")?,
       wm_desktop: intern("_NET_WM_DESKTOP")?,
+      close_window: intern("_NET_CLOSE_WINDOW")?,
     })
   }
 }
@@ -234,6 +236,26 @@ impl X11Fallback {
           id as Window,
           self.atoms.active_window,
           [1, 0, 0, 0, 0],
+        ),
+      )
+      .map_err(backend_err)?;
+    self.conn.flush().map_err(backend_err)
+  }
+
+  /// Ask the window to close via `_NET_CLOSE_WINDOW`.
+  pub fn close(&self, id: WindowId) -> PlatformResult<()> {
+    self
+      .conn
+      .send_event(
+        false,
+        self.root,
+        x11rb::protocol::xproto::EventMask::SUBSTRUCTURE_REDIRECT
+          | x11rb::protocol::xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+        x11rb::protocol::xproto::ClientMessageEvent::new(
+          32,
+          id as Window,
+          self.atoms.close_window,
+          [0, 0, 0, 0, 0],
         ),
       )
       .map_err(backend_err)?;

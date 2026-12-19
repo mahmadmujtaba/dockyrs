@@ -21,8 +21,10 @@ Shared code + per-OS implementations behind a `Platform` trait
 - **macOS** — `objc2` / `core-foundation` (NSWorkspace, Accessibility APIs)
 - **Windows** — `windows` crate (Win32 window enumeration, taskbar, tray, hotkeys)
 - **Linux / X11** — `x11rb` (EWMH windows, workspaces, hotkeys)
-- **Linux / Wayland** — `wlr-foreign-toplevel-management`, `xdg-desktop-portal`
-  GlobalShortcuts; fallbacks via portals. Most constrained — implement after X11.
+- **Linux / Wayland** — `wlr-foreign-toplevel-management` (wlroots compositors)
+  with an EWMH-over-XWayland fallback (GNOME/KDE/Cinnamon) for window control
+  and workspaces; StatusNotifierItem over D-Bus for the tray; no portable
+  hotkey API on Wayland (portal GlobalShortcuts or compositor config required).
 
 ## Decisions
 
@@ -30,5 +32,5 @@ Shared code + per-OS implementations behind a `Platform` trait
 - Language: **Rust** (decided)
 - Config format: **TOML** (decided)
 - Plugin model: WASM via `wasmtime` (provisional)
-- Sequencing: X11 backend first, then Wayland
+- Sequencing: Wayland first (primary), then X11
 - macOS: notarization/signing required for Accessibility + updates

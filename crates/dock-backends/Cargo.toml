@@ -10,6 +10,7 @@ dock-platform.workspace = true
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
 x11rb = { version = "0.14", optional = true }
+zbus = { version = "6", optional = true }
 
 [features]
 default = []
@@ -17,6 +18,7 @@ linux-wayland = [
   "dep:wayland-client",
   "dep:wayland-protocols-wlr",
   "dep:x11rb",
+  "dep:zbus",
 ]
 linux-x11 = []
 macos = []

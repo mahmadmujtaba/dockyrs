@@ -197,6 +197,6 @@ flowchart TB
 ## 12. Build sequencing
 
 1. `dock-core` + `dock-platform` trait + `dock-ui` shell with mock backend.
-2. Linux/X11 backend, then macOS, Windows.
-3. Linux/Wayland backend (portals + foreign-toplevel).
+2. Linux/Wayland backend (foreign-toplevel + EWMH/XWayland fallback; StatusNotifier tray).
+3. Linux/X11 backend, then macOS, Windows.
 4. Plugin host + built-in widgets.
