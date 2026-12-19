@@ -1,6 +1,6 @@
 //! Application state and the update loop (feature C-1..C-9, N-1..N-4).
 
-use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo, WorkspaceInfo};
+use dock_platform::{AppInfo, TrayItem, WindowEvent, WindowId, WindowInfo, WorkspaceInfo};
 use std::collections::HashMap;
 
 use crate::animation::MinimizeAnim;
@@ -58,6 +58,10 @@ pub struct AppState {
   pub switcher: Switcher,
   /// Minimize/unminimize animation (N-4).
   pub minimize_anim: MinimizeAnim,
+  /// System tray items (S-2).
+  pub tray: Vec<TrayItem>,
+  /// Live built-in widget data (S-4).
+  pub widgets: Vec<dock_plugins::Widget>,
 }
 
 impl AppState {
@@ -82,6 +86,8 @@ impl AppState {
       drag: DragState::new(),
       switcher: Switcher::new(),
       minimize_anim: MinimizeAnim::new(200.0),
+      tray: Vec::new(),
+      widgets: Vec::new(),
     }
   }
 
@@ -156,6 +162,11 @@ impl AppState {
   /// All windows belonging to an app (C-7 grouping).
   pub fn windows_for(&self, app: &str) -> Vec<&WindowInfo> {
     self.windows.iter().filter(|w| w.app == app).collect()
+  }
+
+  /// Unread notification badge count for an app (S-3), 0 if none.
+  pub fn badge_for(&self, app: &str) -> u32 {
+    self.badges.get(app).copied().unwrap_or(0)
   }
 
   /// Mirror the pinned list into the config and emit a save command (C-2).
@@ -236,6 +247,31 @@ impl AppState {
         } else {
           self.badges.insert(app, count);
         }
+      }
+      // S-2: tray items from the backend.
+      Message::SetTray(items) => self.tray = items,
+      // S-4: live widget data.
+      Message::SetWidgets(widgets) => self.widgets = widgets,
+      // S-2: clicking a tray item activates its owning app (focus its first
+      // window if one can be matched by title/id).
+      Message::TrayActivated(id) => {
+        let key = id.to_lowercase();
+        if let Some(app) = self.apps.iter().find(|a| {
+          let al = a.name.to_lowercase();
+          let il = a.id.to_lowercase();
+          !key.is_empty()
+            && (key.contains(&il) || il.contains(&key) || al == key || key.contains(&al))
+        }) {
+          if let Some(w) = self.windows.iter().find(|w| w.app == app.id) {
+            commands.push(Command::FocusWindow(w.id));
+          } else {
+            commands.push(Command::Launch(app.id.clone()));
+          }
+        }
+      }
+      // S-3: badge clears when notifications are read/dismissed.
+      Message::ClearBadge(app) => {
+        self.badges.remove(&app);
       }
       Message::ApplyConfig(config) => {
         self.pinned = config.dock.pinned_apps.clone();
@@ -510,6 +546,67 @@ mod tests {
     assert!(state.switcher.open);
     state.update(Message::SwitcherCancel);
     assert!(!state.switcher.open);
+  }
+
+  #[test]
+  fn tray_items_and_tray_activation() {
+    use dock_platform::TrayItem;
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetApps(vec![app("firefox")]));
+    state.update(Message::SetWidgets(vec![]));
+    state.update(Message::SetTray(vec![TrayItem {
+      id: "firefox".into(),
+      title: "Firefox".into(),
+    }]));
+    assert_eq!(state.tray.len(), 1);
+
+    // Clicking the tray item activates its owning app: launches it when it has
+    // no window yet.
+    assert_eq!(
+      state.update(Message::TrayActivated("firefox".into())),
+      vec![Command::Launch("firefox".into())]
+    );
+
+    // With a window open, it focuses that window instead.
+    state.update(Message::SetWindows(vec![win(9, "firefox")]));
+    assert_eq!(
+      state.update(Message::TrayActivated("firefox".into())),
+      vec![Command::FocusWindow(9)]
+    );
+  }
+
+  #[test]
+  fn badge_set_and_clear() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetBadge {
+      app: "mail".into(),
+      count: 4,
+    });
+    assert_eq!(state.badge_for("mail"), 4);
+    // Notifications read/dismissed -> badge clears.
+    state.update(Message::ClearBadge("mail".into()));
+    assert_eq!(state.badge_for("mail"), 0);
+  }
+
+  #[test]
+  fn widgets_are_updated_from_host() {
+    use dock_plugins::{BuiltinWidget, Widget, WidgetData};
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetWidgets(vec![
+      Widget {
+        kind: BuiltinWidget::Battery,
+        data: WidgetData::Battery {
+          percent: 80,
+          charging: true,
+        },
+      },
+      Widget {
+        kind: BuiltinWidget::Clock,
+        data: WidgetData::Clock("14:05".into()),
+      },
+    ]));
+    assert_eq!(state.widgets.len(), 2);
+    assert_eq!(state.widgets[0].kind, BuiltinWidget::Battery);
   }
 
   #[test]

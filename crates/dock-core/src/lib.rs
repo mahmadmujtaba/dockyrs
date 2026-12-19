@@ -5,6 +5,7 @@ pub mod command;
 pub mod config;
 pub mod drag;
 pub mod layout;
+pub mod menu;
 pub mod message;
 pub mod preview;
 pub mod state;

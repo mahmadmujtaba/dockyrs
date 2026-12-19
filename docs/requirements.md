@@ -58,10 +58,10 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| S-1 | Right-click menus | Right-clicking an app offers quit, pin/unpin, and new-window actions (where the OS supports them); menu actions take effect within 500ms. |
-| S-2 | Taskbar & tray | Dock surfaces system tray/status icons and reflects taskbar state; tray clicks activate the owning app. |
-| S-3 | Notification badges | Apps with unread notifications show a badge count; badge clears when the app's notifications are read/dismissed. |
-| S-4 | Widgets | Battery, clock, and quick-toggle widgets are available; each shows live, accurate data and updates within 1s of change. |
+| S-1 | Right-click menus | Right-clicking an app offers quit, pin/unpin, and new-window actions (where the OS supports them); menu actions take effect within 500ms. **[x] `menu` module (app_menu with Pin/Unpin + New Window + Quit, message_for → PinApp/UnpinApp/LaunchApp/QuitApp), iced `view_context_menu`, `--menu` CLI.** |
+| S-2 | Taskbar & tray | Dock surfaces system tray/status icons and reflects taskbar state; tray clicks activate the owning app. **[x] tray items loaded into state (`SetTray`), `build_tray` view-model, `TrayActivated` → FocusWindow/Launch of owning app, tray UI in dock; `--tray` CLI (3 items live).** |
+| S-3 | Notification badges | Apps with unread notifications show a badge count; badge clears when the app's notifications are read/dismissed. **[x] `SetBadge` count, `badge_for`, `ClearBadge` on read/dismiss, badge rendered in dock view; tests.** |
+| S-4 | Widgets | Battery, clock, and quick-toggle widgets are available; each shows live, accurate data and updates within 1s of change. **[x] builtin widgets (battery/clock/quick-toggles) + `WidgetData`, `SetWidgets`, `build_widgets` view-model, live OS reads (`/sys` battery, `date` clock), `--widgets` CLI.** |
 
 ## 6. Performance & Reliability
 

@@ -79,6 +79,25 @@ pub fn is_dock_visible(visible: bool) -> bool {
   visible
 }
 
+/// Render an app context menu (S-1): one button per menu item.
+///
+/// `on_action` builds the message for a chosen item's action.
+pub fn view_context_menu<'a, M: 'static + Clone>(
+  items: &'a [dock_core::menu::MenuItem],
+  on_action: impl Fn(dock_core::menu::MenuAction) -> M + 'a,
+) -> Element<'a, M> {
+  let mut col = column![].spacing(2).padding(4);
+  for item in items {
+    col = col.push(
+      button(text(&item.label).size(12))
+        .width(Length::Fill)
+        .padding(4)
+        .on_press(on_action(item.action)),
+    );
+  }
+  container(col).padding(4).into()
+}
+
 /// Render the app switcher overlay (N-3): the highlighted entry is emphasized.
 ///
 /// `on_confirm` is emitted for the highlighted entry when clicked.

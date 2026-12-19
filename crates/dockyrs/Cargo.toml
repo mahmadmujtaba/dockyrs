@@ -8,6 +8,7 @@ license.workspace = true
 dock-core.workspace = true
 dock-platform.workspace = true
 dock-backends.workspace = true
+dock-plugins.workspace = true
 dock-ui.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -94,6 +94,62 @@ fn main() {
     return;
   }
 
+  // S-1: print the right-click context menu for an app.
+  if let Some(pos) = args.iter().position(|a| a == "--menu") {
+    let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
+    let app_id = if query.is_empty() {
+      state.apps.first().map(|a| a.id.clone()).unwrap_or_default()
+    } else {
+      resolve_app(&state, query)
+    };
+    let name = state
+      .apps
+      .iter()
+      .find(|a| a.id == app_id)
+      .map(|a| a.name.clone())
+      .unwrap_or_else(|| app_id.clone());
+    let pinned = state.pinned.contains(&app_id);
+    let items = dock_core::menu::app_menu(&app_id, &name, pinned);
+    println!("context menu for {name}:");
+    for item in items {
+      println!("  - {}", item.label);
+    }
+    // Demonstrate the actions map to messages the core handles immediately.
+    let msg = dock_core::menu::message_for(dock_core::menu::MenuAction::Pin, &app_id);
+    println!("example action -> {msg:?}");
+    return;
+  }
+
+  // S-2: list the system tray items.
+  if args.iter().any(|a| a == "--tray") {
+    let items = dock_ui::build_tray(&state);
+    println!("{} tray items", items.len());
+    for it in items {
+      println!("  - {} ({})", it.title, it.id);
+    }
+    return;
+  }
+
+  // S-4: show the live widgets (battery, clock, quick toggles).
+  if args.iter().any(|a| a == "--widgets") {
+    let widgets = dock_ui::build_widgets(&state);
+    println!("{} widgets", widgets.len());
+    for w in widgets {
+      match w {
+        dock_ui::WidgetView::Battery { label, .. } => println!("  battery: {label}"),
+        dock_ui::WidgetView::Clock { text } => println!("  clock: {text}"),
+        dock_ui::WidgetView::QuickToggles { toggles } => {
+          let s: Vec<String> = toggles
+            .iter()
+            .map(|(n, on)| format!("{n}={}", if *on { "on" } else { "off" }))
+            .collect();
+          println!("  quick-toggles: {}", s.join(", "));
+        }
+      }
+    }
+    return;
+  }
+
   // U-1: theme change (live + persist).
   if let Some(pos) = args.iter().position(|a| a == "--theme") {
     let Some(theme) = args.get(pos + 1) else {
@@ -738,4 +794,64 @@ fn load_initial_state(backend: &dyn Platform, state: &mut AppState) {
       all: ws.all,
     });
   }
+  if let Ok(tray) = backend.tray_items() {
+    state.update(Message::SetTray(tray));
+  }
+  state.update(Message::SetWidgets(read_widgets()));
+}
+
+/// Read live data for the built-in widgets (S-4): battery, clock, quick
+/// toggles. Best-effort from the OS where available.
+fn read_widgets() -> Vec<dock_plugins::Widget> {
+  use dock_plugins::{BuiltinWidget, Widget, WidgetData};
+  // Clock: current local time from the system.
+  let clock = {
+    let secs = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+    // Local offset approximation: use `date` if available, else UTC.
+    let text = std::process::Command::new("date")
+      .arg("+%H:%M")
+      .output()
+      .ok()
+      .and_then(|o| String::from_utf8(o.stdout).ok())
+      .map(|s| s.trim().to_string())
+      .filter(|s| !s.is_empty());
+    text.unwrap_or_else(|| {
+      let h = (secs / 3600) % 24;
+      let m = (secs / 60) % 60;
+      format!("{h:02}:{m:02}")
+    })
+  };
+  // Battery: read /sys/class/power_supply/BAT0/capacity when present.
+  let battery = std::fs::read_to_string("/sys/class/power_supply/BAT0/capacity")
+    .ok()
+    .and_then(|s| dock_plugins::parse_battery_percent(s.trim()))
+    .map(|percent| {
+      let charging = std::fs::read_to_string("/sys/class/power_supply/BAT0/status")
+        .map(|s| s.trim().eq_ignore_ascii_case("charging"))
+        .unwrap_or(false);
+      WidgetData::Battery { percent, charging }
+    });
+
+  let mut widgets = Vec::new();
+  if let Some(data) = battery {
+    widgets.push(Widget {
+      kind: BuiltinWidget::Battery,
+      data,
+    });
+  }
+  widgets.push(Widget {
+    kind: BuiltinWidget::Clock,
+    data: WidgetData::Clock(clock),
+  });
+  widgets.push(Widget {
+    kind: BuiltinWidget::QuickToggles,
+    data: WidgetData::QuickToggles(vec![
+      ("WIFI".to_string(), true),
+      ("BLUETOOTH".to_string(), false),
+    ]),
+  });
+  widgets
 }

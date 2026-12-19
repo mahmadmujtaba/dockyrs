@@ -44,6 +44,14 @@ pub enum Message {
   SelectWorkspace(u64),
   /// Update an app's notification badge (0 clears it).
   SetBadge { app: String, count: u32 },
+  /// Clear an app's badge when notifications are read/dismissed (S-3).
+  ClearBadge(String),
+  /// System tray items from the backend (S-2).
+  SetTray(Vec<dock_platform::TrayItem>),
+  /// A tray item was clicked: activate its owning app (S-2).
+  TrayActivated(String),
+  /// Live widget data from the host (S-4).
+  SetWidgets(Vec<dock_plugins::Widget>),
   /// Configuration reloaded from disk.
   ApplyConfig(Config),
   /// Update the appearance (theme/icon pack/sizes) live and persist it (U-1/U-2).

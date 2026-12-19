@@ -16,8 +16,8 @@ mod launcher;
 #[cfg(feature = "ui")]
 pub use dock_view::{
   drop_indicator_index, minimize_box_size, previews_visible, shows_pin_target,
-  shows_running_indicator, view_app_switcher, view_dock, view_dock_magnified, view_preview_list,
-  view_window_list, view_workspace_switcher, window_list_visible,
+  shows_running_indicator, view_app_switcher, view_context_menu, view_dock, view_dock_magnified,
+  view_preview_list, view_window_list, view_workspace_switcher, window_list_visible,
 };
 
 #[cfg(feature = "ui")]
@@ -327,6 +327,61 @@ pub struct DockEntryView {
   pub badge: u32,
 }
 
+/// A render-ready tray item (S-2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrayItemView {
+  pub id: String,
+  pub title: String,
+}
+
+/// Build the tray item views from state (S-2).
+pub fn build_tray(state: &AppState) -> Vec<TrayItemView> {
+  state
+    .tray
+    .iter()
+    .map(|t| TrayItemView {
+      id: t.id.clone(),
+      title: t.title.clone(),
+    })
+    .collect()
+}
+
+/// A render-ready widget (S-4).
+#[derive(Debug, Clone, PartialEq)]
+pub enum WidgetView {
+  Battery {
+    percent: u8,
+    charging: bool,
+    label: String,
+  },
+  Clock {
+    text: String,
+  },
+  QuickToggles {
+    toggles: Vec<(String, bool)>,
+  },
+}
+
+/// Build widget views from state (S-4).
+pub fn build_widgets(state: &AppState) -> Vec<WidgetView> {
+  use dock_plugins::WidgetData;
+  state
+    .widgets
+    .iter()
+    .map(|w| match &w.data {
+      WidgetData::Battery { percent, charging } => WidgetView::Battery {
+        percent: *percent,
+        charging: *charging,
+        label: format!("{}{}%", if *charging { "⚡" } else { "" }, percent),
+      },
+      WidgetData::Clock(text) => WidgetView::Clock { text: text.clone() },
+      WidgetData::QuickToggles(toggles) => WidgetView::QuickToggles {
+        toggles: toggles.clone(),
+      },
+    })
+    .collect()
+}
+
 /// A render-ready theme option (U-1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeOption {
@@ -449,6 +504,67 @@ mod tests {
   use dock_core::config::Config;
   use dock_core::message::Message;
   use dock_platform::{AppInfo, WindowInfo};
+
+  #[test]
+  fn tray_badges_and_widgets_view_models() {
+    use dock_platform::TrayItem;
+    use dock_plugins::{BuiltinWidget, Widget, WidgetData};
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetTray(vec![TrayItem {
+      id: "blueman".into(),
+      title: "Bluetooth".into(),
+    }]));
+    assert_eq!(build_tray(&state).len(), 1);
+
+    state.update(Message::SetBadge {
+      app: "mail".into(),
+      count: 2,
+    });
+    assert_eq!(state.badge_for("mail"), 2);
+    state.update(Message::ClearBadge("mail".into()));
+    assert_eq!(state.badge_for("mail"), 0);
+
+    state.update(Message::SetWidgets(vec![
+      Widget {
+        kind: BuiltinWidget::Battery,
+        data: WidgetData::Battery {
+          percent: 75,
+          charging: true,
+        },
+      },
+      Widget {
+        kind: BuiltinWidget::Clock,
+        data: WidgetData::Clock("09:30".into()),
+      },
+      Widget {
+        kind: BuiltinWidget::QuickToggles,
+        data: WidgetData::QuickToggles(vec![("WIFI".into(), true)]),
+      },
+    ]));
+    let widgets = build_widgets(&state);
+    assert_eq!(widgets.len(), 3);
+    match &widgets[0] {
+      WidgetView::Battery {
+        percent,
+        charging,
+        label,
+      } => {
+        assert_eq!(*percent, 75);
+        assert!(charging);
+        assert!(label.contains("75%"));
+      }
+      _ => panic!("expected battery"),
+    }
+  }
+
+  #[test]
+  fn context_menu_lists_app_actions() {
+    let items = dock_core::menu::app_menu("firefox", "Firefox", true);
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels[0].contains("Unpin"));
+    assert!(labels.contains(&"New Window"));
+    assert!(labels.last().unwrap().contains("Quit"));
+  }
 
   #[test]
   fn theme_and_icon_pack_options_mark_selection() {

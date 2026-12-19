@@ -644,6 +644,7 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "dock-platform",
+ "dock-plugins",
  "serde",
  "toml",
  "tracing",
@@ -663,6 +664,7 @@ version = "0.1.0"
 dependencies = [
  "dock-core",
  "dock-platform",
+ "dock-plugins",
  "iced",
 ]
 
@@ -673,6 +675,7 @@ dependencies = [
  "dock-backends",
  "dock-core",
  "dock-platform",
+ "dock-plugins",
  "dock-ui",
  "tracing",
  "tracing-subscriber",

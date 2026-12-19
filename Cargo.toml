@@ -18,6 +18,7 @@ license = "MIT"
 dock-core = { path = "crates/dock-core" }
 dock-platform = { path = "crates/dock-platform" }
 dock-backends = { path = "crates/dock-backends" }
+dock-plugins = { path = "crates/dock-plugins" }
 dock-ui = { path = "crates/dock-ui" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
