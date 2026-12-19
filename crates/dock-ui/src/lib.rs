@@ -60,6 +60,11 @@ pub fn run_dock(
         iced::Event::Window(iced::window::Event::Resized(size)) => {
           Some(DockAppMessage::WindowResized(size))
         }
+        // A scale-factor change (display/DPI change, U-3/U-4) re-checks the
+        // monitor size and re-places the dock.
+        iced::Event::Window(iced::window::Event::Rescaled(_)) => {
+          Some(DockAppMessage::MonitorRefresh)
+        }
         _ => None,
       });
       // Keyboard navigation (A-1): left/right/home/end/enter/escape.

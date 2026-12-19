@@ -79,6 +79,8 @@ pub enum DockAppMessage {
   WindowId(iced::window::Id),
   /// The monitor's logical size (for edge placement).
   MonitorSize(iced::Size),
+  /// Re-query the monitor size (after a scale/display change, U-3).
+  MonitorRefresh,
   /// A window event (resize/close) from iced.
   WindowResized(iced::Size),
 }
@@ -303,6 +305,14 @@ impl DockApp {
       DockAppMessage::MonitorSize(size) => {
         self.monitor = Some(size);
         resize_to = Some(self.desired_size());
+      }
+      DockAppMessage::MonitorRefresh => {
+        if let Some(id) = self.window {
+          return iced::window::monitor_size(id).map(|s| match s {
+            Some(size) => DockAppMessage::MonitorSize(size),
+            None => DockAppMessage::Refresh,
+          });
+        }
       }
       DockAppMessage::Tick(delta) => {
         self.magnify_amount.advance(delta as f64);
