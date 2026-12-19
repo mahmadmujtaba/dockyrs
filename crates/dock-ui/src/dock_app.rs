@@ -297,14 +297,17 @@ impl DockApp {
         if self.hover_app.is_some() {
           self.hover_elapsed = self.hover_elapsed.saturating_add(delta);
         }
-        // Auto-hide: if the pointer is not over the dock, count time away (C-4).
-        if self.state.config.dock.auto_hide && self.hovered.is_none() {
-          self.pointer_away_ms = self.pointer_away_ms.saturating_add(delta);
-          if self.pointer_away_ms >= dock_core::layout::HIDE_DELAY_MS
-            && self.visible
-            && self.menu.is_none()
-          {
-            self.visible = false;
+        // Auto-hide (C-4): if auto-hide is on and the pointer has left the dock
+        // window, hide it once the hide delay has elapsed.
+        if self.state.config.dock.auto_hide && self.visible {
+          if self.pointer_inside || self.menu.is_some() {
+            self.pointer_away_ms = 0;
+          } else {
+            self.pointer_away_ms = self.pointer_away_ms.saturating_add(delta);
+            if self.pointer_away_ms >= dock_core::layout::HIDE_DELAY_MS {
+              self.visible = false;
+              self.pointer_away_ms = 0;
+            }
           }
         }
         // Periodic refresh.
@@ -527,6 +530,12 @@ impl DockApp {
   }
   /// The dock's desired window size, derived from the entries and icon size.
   fn desired_size(&self) -> iced::Size {
+    // While auto-hidden, the window is a thin strip at the edge that catches
+    // pointer hover to reveal the dock again (C-4).
+    if !self.visible {
+      let w = self.monitor.map(|m| m.width).unwrap_or(480.0).max(160.0);
+      return iced::Size::new(w.min(1280.0), dock_core::layout::TRIGGER_BAND as f32 + 2.0);
+    }
     let cfg = &self.state.config;
     let icon = cfg.appearance.icon_size as f32;
     let spacing = cfg.appearance.spacing as f32;
@@ -580,13 +589,14 @@ impl DockApp {
 
   pub fn view(&self) -> Element<'_, DockAppMessage> {
     if !self.visible {
-      // Auto-hidden: a thin transparent window that still catches hover.
-      return container(
-        Space::new()
-          .width(Length::Fixed(1.0))
-          .height(Length::Fixed(1.0)),
-      )
-      .into();
+      // Auto-hidden: a thin transparent strip at the edge that still catches
+      // pointer hover to reveal the dock (C-4).
+      let strip = container(Space::new().width(Length::Fill).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill);
+      return mouse_area(strip)
+        .on_enter(DockAppMessage::PointerOver(true))
+        .into();
     }
     let theme = self.dock_theme();
     let bg = rgba(theme.background);
@@ -768,6 +778,7 @@ impl DockApp {
     mouse_area(
       container(root)
         .width(Length::Fill)
+        .height(Length::Fill)
         .align_x(Alignment::Center)
         .align_y(Alignment::End)
         .padding(6),
