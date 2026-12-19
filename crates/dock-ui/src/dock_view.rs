@@ -2,8 +2,38 @@
 //! indicator dot and a window-count badge.
 
 use crate::DockEntryView;
-use iced::widget::{column, container, row, text};
+use dock_core::preview::{HoverState, Preview};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length};
+
+/// Whether previews for the hovered app should be shown now (C-6).
+pub fn previews_visible(hover: &HoverState) -> bool {
+  hover.previews_due()
+}
+
+/// Render an explicit list of previews with focus/minimize controls (C-6).
+///
+/// `on_focus`/`on_minimize` build the messages for each preview's actions.
+pub fn view_preview_list<'a, M: 'static + Clone>(
+  previews: &'a [Preview],
+  on_focus: impl Fn(dock_platform::WindowId) -> M + 'a,
+  on_minimize: impl Fn(dock_platform::WindowId) -> M + 'a,
+) -> Element<'a, M> {
+  let mut items = row![].spacing(8);
+  for preview in previews {
+    let title = text(&preview.title).size(11);
+    let focus = button(title).on_press(on_focus(preview.window));
+    let minimize = button(text("–").size(11))
+      .padding(2)
+      .on_press(on_minimize(preview.window));
+    items = items.push(
+      column![focus, minimize]
+        .spacing(2)
+        .align_x(Alignment::Center),
+    );
+  }
+  container(items).padding(8).into()
+}
 
 /// Whether an entry should show a running indicator (C-3).
 pub fn shows_running_indicator(entry: &DockEntryView) -> bool {
@@ -84,5 +114,15 @@ mod tests {
   fn visibility_flag_controls_rendering() {
     assert!(is_dock_visible(true));
     assert!(!is_dock_visible(false));
+  }
+
+  #[test]
+  fn previews_visible_within_budget() {
+    let mut hover = HoverState::default();
+    assert!(!previews_visible(&hover));
+    hover.hover(Some("a".into()));
+    assert!(!previews_visible(&hover));
+    hover.advance(250);
+    assert!(previews_visible(&hover));
   }
 }

@@ -90,6 +90,8 @@ pub enum Capability {
   Hotkeys,
   /// Live window/app events.
   Events,
+  /// Window thumbnails for previews (C-6).
+  Previews,
 }
 
 /// Thread-safe event queue a backend pushes `WindowEvent`s into and the core
@@ -199,6 +201,16 @@ pub trait Platform: Send + Sync {
   /// Drain queued `WindowEvent`s produced by the backend.
   fn poll_events(&self) -> Vec<WindowEvent> {
     Vec::new()
+  }
+
+  /// Capture a thumbnail (PNG bytes) of a window for previews (C-6).
+  ///
+  /// Returns `Ok(None)` when no thumbnail is available for the window, or
+  /// `Unsupported` when the session cannot capture windows at all.
+  fn thumbnail(&self, _id: WindowId) -> PlatformResult<Option<Vec<u8>>> {
+    Err(PlatformError::Unsupported(
+      "window capture is not supported on this session".to_string(),
+    ))
   }
 }
 

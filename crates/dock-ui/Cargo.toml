@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 dock-core.workspace = true
+dock-platform.workspace = true
 
 iced = { version = "0.14", optional = true, default-features = false, features = [
   "tiny-skia",
@@ -20,5 +21,4 @@ iced = { version = "0.14", optional = true, default-features = false, features =
 default = []
 ui = ["dep:iced"]
 
-[dev-dependencies]
-dock-platform.workspace = true
+

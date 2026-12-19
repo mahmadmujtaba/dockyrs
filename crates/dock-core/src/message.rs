@@ -1,9 +1,10 @@
 //! Core messages driving the update loop.
 
-use dock_platform::{AppInfo, WindowEvent, WindowInfo};
+use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo};
 
 use crate::config::Config;
 use crate::layout::PointerZone;
+use crate::preview::Preview;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -45,4 +46,14 @@ pub enum Message {
   SetAutoHide(bool),
   /// Pointer zone changed; advance the auto-hide state machine by `delta_ms`.
   PointerMoved { zone: PointerZone, delta_ms: u64 },
+  /// The user started/stopped hovering an app (C-6).
+  HoverApp(Option<String>),
+  /// Time advanced while hovering, to reveal previews within the budget.
+  HoverAdvanced(u64),
+  /// Previews were produced for an app (C-6).
+  SetPreviews { app: String, previews: Vec<Preview> },
+  /// Clicking a preview focuses that window.
+  PreviewFocus(WindowId),
+  /// Pressing a preview's minimize control minimizes that window.
+  PreviewMinimize(WindowId),
 }

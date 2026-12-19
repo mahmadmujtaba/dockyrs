@@ -14,18 +14,20 @@ mod dock_view;
 mod launcher;
 
 #[cfg(feature = "ui")]
-pub use dock_view::{shows_running_indicator, view_dock};
+pub use dock_view::{previews_visible, shows_running_indicator, view_dock, view_preview_list};
 
 #[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
 
-/// Run the iced dock view showing entries with running indicators (C-3, C-7)
-/// and auto-hide visibility (C-4).
+/// Run the iced dock view showing entries with running indicators (C-3, C-7),
+/// auto-hide visibility (C-4), and window previews (C-6).
 #[cfg(feature = "ui")]
 pub fn run_dock(state: AppState) -> iced::Result {
   struct DockApp {
     entries: Vec<DockEntryView>,
     auto_hide: dock_core::layout::AutoHide,
+    hover: dock_core::preview::HoverState,
+    previews: std::collections::HashMap<String, Vec<dock_core::preview::Preview>>,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -33,11 +35,33 @@ pub fn run_dock(state: AppState) -> iced::Result {
         DockMessage::Pointer { zone, delta_ms } => {
           self.auto_hide.advance(zone, delta_ms);
         }
+        DockMessage::Hover(app) => {
+          self.hover.hover(app);
+        }
+        DockMessage::HoverAdvanced(delta_ms) => {
+          self.hover.advance(delta_ms);
+        }
+        DockMessage::PreviewFocus(_) | DockMessage::PreviewMinimize(_) => {
+          // Commands are dispatched by the host (see dock-core Message).
+        }
       }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
-      view_dock(&self.entries, self.auto_hide.is_visible())
+      let dock = view_dock(&self.entries, self.auto_hide.is_visible());
+      if previews_visible(&self.hover) {
+        if let Some(app) = &self.hover.app {
+          if let Some(previews) = self.previews.get(app) {
+            let list = view_preview_list::<DockMessage>(
+              previews,
+              DockMessage::PreviewFocus,
+              DockMessage::PreviewMinimize,
+            );
+            return iced::widget::column![list, dock].into();
+          }
+        }
+      }
+      dock
     }
   }
   let entries = build_entries(&state);
@@ -47,13 +71,15 @@ pub fn run_dock(state: AppState) -> iced::Result {
       DockApp {
         entries: entries.clone(),
         auto_hide: auto_hide.clone(),
+        hover: dock_core::preview::HoverState::default(),
+        previews: std::collections::HashMap::new(),
       },
       iced::Task::none(),
     )
   };
   iced::application(boot, DockApp::update, DockApp::view)
     .title("dockyrs")
-    .window_size((480.0, 96.0))
+    .window_size((480.0, 140.0))
     .run()
 }
 
@@ -65,6 +91,14 @@ pub enum DockMessage {
     zone: dock_core::layout::PointerZone,
     delta_ms: u64,
   },
+  /// The user hovered an app (or left all apps) (C-6).
+  Hover(Option<String>),
+  /// Time advanced while hovering, to reveal previews within budget (C-6).
+  HoverAdvanced(u64),
+  /// Click a preview -> focus that window (C-6).
+  PreviewFocus(dock_platform::WindowId),
+  /// Click a preview's minimize control (C-6).
+  PreviewMinimize(dock_platform::WindowId),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).

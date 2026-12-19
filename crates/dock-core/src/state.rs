@@ -7,6 +7,7 @@ use crate::command::Command;
 use crate::config::Config;
 use crate::layout::AutoHide;
 use crate::message::Message;
+use crate::preview::{HoverState, Preview};
 
 /// The outcome of the most recent launch request (C-1: must be < 500ms).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,10 @@ pub struct AppState {
   pub last_launch: Option<LaunchResult>,
   /// Auto-hide visibility state machine (C-4).
   pub auto_hide: AutoHide,
+  /// Hover state for window previews (C-6).
+  pub hover: HoverState,
+  /// Window previews by app id (C-6).
+  pub previews: HashMap<String, Vec<Preview>>,
 }
 
 impl AppState {
@@ -60,6 +65,8 @@ impl AppState {
       launching: Vec::new(),
       last_launch: None,
       auto_hide,
+      hover: HoverState::default(),
+      previews: HashMap::new(),
     }
   }
 
@@ -143,7 +150,11 @@ impl AppState {
     let mut commands = Vec::new();
     match msg {
       Message::SetApps(apps) => self.apps = apps,
-      Message::SetWindows(windows) => self.windows = windows,
+      Message::SetWindows(windows) => {
+        // Thumbnails go stale when the window set changes (C-6).
+        self.previews.clear();
+        self.windows = windows;
+      }
       Message::PinApp(id) => {
         if !self.pinned.contains(&id) {
           self.pinned.push(id);
@@ -213,6 +224,17 @@ impl AppState {
       Message::PointerMoved { zone, delta_ms } => {
         self.auto_hide.advance(zone, delta_ms);
       }
+      Message::HoverApp(app) => {
+        self.hover.hover(app);
+      }
+      Message::HoverAdvanced(delta_ms) => {
+        self.hover.advance(delta_ms);
+      }
+      Message::SetPreviews { app, previews } => {
+        self.previews.insert(app, previews);
+      }
+      Message::PreviewFocus(window) => commands.push(Command::FocusWindow(window)),
+      Message::PreviewMinimize(window) => commands.push(Command::MinimizeWindow(window)),
       Message::WindowEvent(event) => self.apply_window_event(event),
     }
     commands
@@ -257,6 +279,41 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn hover_reveals_previews_and_preview_actions_emit_commands() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::HoverApp(Some("firefox".into())));
+    assert!(!state.hover.previews_due());
+    state.update(Message::HoverAdvanced(250));
+    assert!(state.hover.previews_due());
+
+    // Previews can be populated, and their actions emit the right commands.
+    state.update(Message::SetPreviews {
+      app: "firefox".into(),
+      previews: vec![crate::preview::Preview {
+        window: 7,
+        title: "Tab 1".into(),
+        thumbnail: Some(vec![1, 2, 3]),
+      }],
+    });
+    assert_eq!(state.previews["firefox"].len(), 1);
+    assert_eq!(
+      state.update(Message::PreviewFocus(7)),
+      vec![Command::FocusWindow(7)]
+    );
+    assert_eq!(
+      state.update(Message::PreviewMinimize(7)),
+      vec![Command::MinimizeWindow(7)]
+    );
+
+    // Changing the window set clears stale previews.
+    state.update(Message::SetWindows(vec![]));
+    assert!(state.previews.is_empty());
+    // Leaving hover clears it.
+    state.update(Message::HoverApp(None));
+    assert!(!state.hover.previews_due());
   }
 
   #[test]
