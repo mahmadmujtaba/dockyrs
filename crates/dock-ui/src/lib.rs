@@ -53,7 +53,7 @@ pub fn run_dock(
       // Drive animations at ~60fps while something is animating; otherwise tick
       // slowly (timers only) to keep idle CPU low.
       let ticks = if self.inner.is_animating() {
-        iced::time::every(std::time::Duration::from_millis(16)).map(|_| DockAppMessage::Tick(16))
+        iced::window::frames().map(DockAppMessage::Frame)
       } else {
         iced::time::every(std::time::Duration::from_millis(100)).map(|_| DockAppMessage::Tick(100))
       };
@@ -98,6 +98,11 @@ pub fn run_dock(
   };
   iced::application(boot, App::update, App::view)
     .subscription(App::subscription)
+    // A transparent window background so only the dock pill is painted.
+    .style(|_state, _theme| iced::theme::Style {
+      background_color: iced::Color::TRANSPARENT,
+      text_color: iced::Color::WHITE,
+    })
     .title("dockyrs")
     .window(settings)
     .run()

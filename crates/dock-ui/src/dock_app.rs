@@ -22,7 +22,9 @@ use dock_core::message::Message;
 use dock_core::state::AppState;
 use dock_core::theme::Theme as DockTheme;
 use dock_platform::Platform;
-use iced::widget::{column, container, image, mouse_area, opaque, row, stack, text, Space};
+use iced::widget::{
+  column, container, image, mouse_area, opaque, row, stack, svg, text, tooltip, Space,
+};
 use iced::{Alignment, Color, Element, Length, Task};
 
 /// How often the dock polls the backend for windows/workspaces/tray (ms).
@@ -32,11 +34,37 @@ const PREVIEW_DELAY_MS: u64 = dock_core::preview::PREVIEW_DELAY_MS;
 /// Debounce before clearing the hovered item when the cursor leaves a tile.
 const HOVER_CLEAR_DEBOUNCE_MS: u64 = 120;
 
+/// A decoded icon, ready to draw without touching the filesystem.
+#[derive(Clone)]
+enum IconHandle {
+  Raster(image::Handle),
+  Vector(svg::Handle),
+}
+
+impl IconHandle {
+  fn load(path: &std::path::Path) -> Option<Self> {
+    if !path.is_file() {
+      return None;
+    }
+    let is_svg = path
+      .extension()
+      .and_then(|e| e.to_str())
+      .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    Some(if is_svg {
+      Self::Vector(svg::Handle::from_path(path))
+    } else {
+      Self::Raster(image::Handle::from_path(path))
+    })
+  }
+}
+
 /// Messages handled by the dock window.
 #[derive(Debug, Clone)]
 pub enum DockAppMessage {
   /// Tick with an elapsed delta in ms (drives animation + timers).
   Tick(u64),
+  /// A display frame was presented (vsync-aligned animation driver).
+  Frame(Instant),
   /// Periodic backend refresh (windows, workspaces, tray, apps).
   Refresh,
   /// Refresh results came back from the background thread.
@@ -118,6 +146,13 @@ pub struct DockApp {
   previews_requested: bool,
   /// Cached icon path per app id (resolved once).
   icon_cache: HashMap<String, Option<std::path::PathBuf>>,
+  /// Decoded icon handles, created once per icon path (not per frame).
+  icon_handles: HashMap<std::path::PathBuf, IconHandle>,
+  /// Preview thumbnail handles keyed by window; rebuilt only when new
+  /// thumbnails arrive so textures are not re-uploaded every frame.
+  preview_handles: HashMap<u64, image::Handle>,
+  /// Timestamp of the previous presented frame (for real frame deltas).
+  last_frame: Option<Instant>,
   /// Open context menu, if any (S-1).
   menu: Option<(String, Vec<MenuItem>)>,
   /// The platform backend (shared so background tasks can query it).
@@ -175,6 +210,9 @@ impl DockApp {
       hover_elapsed: 0,
       previews_requested: false,
       icon_cache: HashMap::new(),
+      icon_handles: HashMap::new(),
+      preview_handles: HashMap::new(),
+      last_frame: None,
       menu: None,
       platform,
       config_path,
@@ -242,6 +280,13 @@ impl DockApp {
       self.entries_key = key;
       self.entries = entries;
     }
+    for path in self.entries.iter().filter_map(|e| e.icon_path.as_ref()) {
+      if !self.icon_handles.contains_key(path) {
+        if let Some(h) = IconHandle::load(path) {
+          self.icon_handles.insert(path.clone(), h);
+        }
+      }
+    }
     // Keep hover/focus in range if the list shrank.
     if self.hovered.is_some_and(|i| i >= self.entries.len()) {
       self.hovered = None;
@@ -255,7 +300,12 @@ impl DockApp {
   fn fetch_refresh(&mut self) -> Task<DockAppMessage> {
     let platform = Arc::clone(&self.platform);
     let hover_app = self.hover_app.clone();
-    let previews_due = self.hover_elapsed >= PREVIEW_DELAY_MS;
+    // Capture thumbnails once per hover (captures are expensive); re-hovering
+    // resets the flag.
+    let previews_due = self.hover_elapsed >= PREVIEW_DELAY_MS && !self.previews_requested;
+    if previews_due {
+      self.previews_requested = true;
+    }
     // Run the blocking backend queries off the UI thread.
     Task::perform(
       async move {
@@ -323,7 +373,21 @@ impl DockApp {
           });
         }
       }
+      DockAppMessage::Frame(now) => {
+        // Use the real time between presented frames, clamped so a long stall
+        // does not make animations jump.
+        let delta = self
+          .last_frame
+          .map(|prev| now.saturating_duration_since(prev).as_millis() as u64)
+          .unwrap_or(16)
+          .clamp(1, 50);
+        self.last_frame = Some(now);
+        return self.update(DockAppMessage::Tick(delta));
+      }
       DockAppMessage::Tick(delta) => {
+        if !self.is_animating() {
+          self.last_frame = None;
+        }
         self.magnify_amount.advance(delta as f64);
         // Advance the minimize/unminimize animation (N-4).
         if self.state.minimize_anim.is_animating() {
@@ -409,6 +473,14 @@ impl DockApp {
         }
         if let Some((app, previews)) = data.previews {
           if self.hover_app.as_deref() == Some(app.as_str()) {
+            for p in &previews {
+              if let Some(t) = &p.thumbnail {
+                self.preview_handles.insert(
+                  p.window,
+                  image::Handle::from_rgba(t.width, t.height, t.rgba.clone()),
+                );
+              }
+            }
             self.state.update(Message::SetPreviews { app, previews });
           }
         }
@@ -673,6 +745,9 @@ impl DockApp {
     // Header row (workspace switcher + clock) must also fit.
     let header_w = header_width(&self.state, icon);
     let mut width = icons_w.max(header_w).max(160.0);
+    if self.entries.is_empty() {
+      width = width.max(420.0);
+    }
     if let Some(screen) = self.monitor {
       width = width.min(screen.width.max(160.0));
     }
@@ -793,7 +868,8 @@ impl DockApp {
     let mut header = row![].spacing(3).align_y(Alignment::Center);
     if workspaces.len() > 1 {
       for ws in &workspaces {
-        let label = ws.name.clone();
+        let label = workspace_label(&ws.name);
+        let full_name = ws.name.clone();
         let id = ws.id;
         let current = ws.current;
         let btn =
@@ -819,7 +895,11 @@ impl DockApp {
               ..Default::default()
             },
           );
-        header = header.push(btn);
+        header = header.push(
+          tooltip(btn, text(full_name).size(11), tooltip::Position::Top)
+            .style(overlay_panel_style)
+            .padding(4),
+        );
       }
     }
     header = header.push(Space::new().width(Length::Fill));
@@ -833,9 +913,21 @@ impl DockApp {
           header = header.push(text(label).size(11).color(fg));
         }
         WidgetView::QuickToggles { toggles } => {
-          let on = toggles.iter().filter(|(_, on)| *on).count();
-          if on > 0 {
-            header = header.push(text(format!("{on}/{}", toggles.len())).size(11).color(fg));
+          if let Some(label) = toggles_label(&toggles) {
+            let detail = toggles
+              .iter()
+              .map(|(n, on)| format!("{n}: {}", if *on { "on" } else { "off" }))
+              .collect::<Vec<_>>()
+              .join("\n");
+            header = header.push(
+              tooltip(
+                text(label).size(11).color(fg),
+                text(detail).size(11),
+                tooltip::Position::Top,
+              )
+              .style(overlay_panel_style)
+              .padding(4),
+            );
           }
         }
       }
@@ -847,28 +939,47 @@ impl DockApp {
       for item in tray {
         let label: String = tray_label(&item.title, &item.id);
         let id = item.id.clone();
-        header = header.push(
-          iced::widget::button(text(label).size(10).color(fg))
-            .padding([2, 4])
-            .on_press(DockAppMessage::TrayActivated(id))
-            .style(
-              move |_: &iced::Theme, _status| iced::widget::button::Style {
-                background: Some(iced::Background::Color(Color::from_rgba(
-                  1.0, 1.0, 1.0, 0.08,
-                ))),
-                text_color: fg,
-                border: iced::Border {
-                  radius: 6.0.into(),
-                  ..Default::default()
-                },
+        let raw = item.id.clone();
+        let chip = iced::widget::button(text(label).size(10).color(fg))
+          .padding([2, 4])
+          .on_press(DockAppMessage::TrayActivated(id))
+          .style(
+            move |_: &iced::Theme, _status| iced::widget::button::Style {
+              background: Some(iced::Background::Color(Color::from_rgba(
+                1.0, 1.0, 1.0, 0.08,
+              ))),
+              text_color: fg,
+              border: iced::Border {
+                radius: 6.0.into(),
                 ..Default::default()
               },
-            ),
+              ..Default::default()
+            },
+          );
+        header = header.push(
+          tooltip(chip, text(raw).size(10), tooltip::Position::Top)
+            .style(overlay_panel_style)
+            .padding(4),
         );
       }
     }
 
-    let content = column![header, icons].spacing(2).align_x(Alignment::Center);
+    // Empty state: nothing pinned or running yet.
+    let icons_or_hint: Element<'_, DockAppMessage> = if self.entries.is_empty() {
+      container(
+        text("No apps yet \u{2013} launch one or pin it")
+          .size(12)
+          .color(Color::from_rgba(fg.r, fg.g, fg.b, 0.7)),
+      )
+      .padding([10, 8])
+      .into()
+    } else {
+      icons.into()
+    };
+
+    let content = column![header, icons_or_hint]
+      .spacing(2)
+      .align_x(Alignment::Center);
 
     // Glass pill background.
     let pill = container(content)
@@ -896,7 +1007,7 @@ impl DockApp {
       if let Some(app) = &self.hover_app {
         if let Some(previews) = self.state.previews.get(app) {
           if !previews.is_empty() && self.hover_elapsed >= PREVIEW_DELAY_MS {
-            let preview_el = owned_preview_list(previews);
+            let preview_el = owned_preview_list(previews, &self.preview_handles);
             layers.push(container(preview_el).padding([0, 8]).into());
           }
         }
@@ -1039,13 +1150,23 @@ impl DockApp {
     fg: Color,
   ) -> Element<'_, DockAppMessage> {
     // Resolve the icon: cache hit, or a letter-tile fallback.
-    let icon_el: Element<'_, DockAppMessage> = match &entry.icon_path {
-      Some(path) if path.is_file() => image(image::Handle::from_path(path.clone()))
+    let handle = entry
+      .icon_path
+      .as_ref()
+      .and_then(|p| self.icon_handles.get(p));
+    let icon_el: Element<'_, DockAppMessage> = match handle {
+      Some(IconHandle::Raster(h)) => image(h.clone())
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .content_fit(iced::ContentFit::Contain)
+        .filter_method(image::FilterMethod::Linear)
+        .into(),
+      Some(IconHandle::Vector(h)) => svg(h.clone())
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .content_fit(iced::ContentFit::Contain)
         .into(),
-      _ => {
+      None => {
         let initial = entry
           .name
           .chars()
@@ -1080,14 +1201,18 @@ impl DockApp {
       .and_then(|f| self.state.windows.iter().find(|w| w.id == f))
       .is_some_and(|w| w.app == entry.id);
     let indicator: Element<'_, DockAppMessage> = if entry.running {
-      let _ = focused_now;
+      let dot = if focused_now { 5.0 } else { 4.0 };
       container(
         Space::new()
-          .width(Length::Fixed(4.0))
-          .height(Length::Fixed(4.0)),
+          .width(Length::Fixed(dot))
+          .height(Length::Fixed(dot)),
       )
       .style(move |_: &iced::Theme| container::Style {
-        background: Some(iced::Background::Color(accent)),
+        background: Some(iced::Background::Color(if focused_now {
+          accent
+        } else {
+          Color::from_rgba(accent.r, accent.g, accent.b, 0.55)
+        })),
         border: iced::Border {
           radius: 2.0.into(),
           ..Default::default()
@@ -1189,13 +1314,13 @@ impl DockApp {
 /// Render the hover previews with focus/minimize controls (C-6).
 fn owned_preview_list(
   previews: &[dock_core::preview::Preview],
+  handles: &HashMap<u64, image::Handle>,
 ) -> Element<'static, DockAppMessage> {
   let mut items = row![].spacing(8);
   for preview in previews {
     let mut card = column![].spacing(4).align_x(Alignment::Center);
-    if let Some(thumb) = &preview.thumbnail {
-      let handle = image::Handle::from_rgba(thumb.width, thumb.height, thumb.rgba.clone());
-      card = card.push(image(handle).width(Length::Fixed(160.0)));
+    if let Some(handle) = handles.get(&preview.window) {
+      card = card.push(image(handle.clone()).width(Length::Fixed(160.0)));
     }
     let title = text(preview.title.clone())
       .size(11)
@@ -1399,20 +1524,79 @@ fn entries_fingerprint(entries: &[DockEntryView]) -> u64 {
   h.finish()
 }
 
-/// Short label for a tray item (S-2): the last path component of its id/title,
-/// so `:1.84/org/ayatana/NotificationItem/guake_indicator` shows as `GUAKE`.
+/// Short label for a tray item (S-2). Tray ids are D-Bus paths such as
+/// `:1.96/org/blueman/sni`; pick the most meaningful path segment, skipping
+/// generic protocol names, and shorten it with an ellipsis.
 fn tray_label(title: &str, id: &str) -> String {
-  let raw = if title.trim().is_empty() { id } else { title };
-  let last = raw.rsplit('/').next().unwrap_or(raw);
-  let clean = last.trim_start_matches(':').replace("_indicator", "");
-  let clean = clean.trim_matches(|c: char| !c.is_alphanumeric());
-  if clean.is_empty() {
-    "TRAY".to_string()
+  const GENERIC: [&str; 8] = [
+    "statusnotifieritem",
+    "notificationitem",
+    "statusnotifierwatcher",
+    "sni",
+    "org",
+    "ayatana",
+    "kde",
+    "freedesktop",
+  ];
+  let meaningful = |raw: &str| -> Option<String> {
+    raw
+      .rsplit('/')
+      .map(|seg| {
+        seg
+          .trim_end_matches("_indicator")
+          .trim_end_matches("-indicator")
+      })
+      .find(|seg| {
+        let l = seg.to_lowercase();
+        !seg.is_empty()
+          && !seg.starts_with(':')
+          && !seg.starts_with("org.kde.StatusNotifierItem")
+          && !GENERIC.contains(&l.as_str())
+      })
+      .map(|s| s.to_string())
+  };
+  let name = if !title.trim().is_empty() && title != id {
+    Some(title.trim().to_string())
   } else {
-    let mut chars: Vec<char> = clean.chars().collect();
-    chars.truncate(8);
-    chars.into_iter().collect::<String>().to_uppercase()
+    meaningful(id)
+  };
+  match name {
+    Some(n) => {
+      let mut chars = n.chars();
+      let cap: String = chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+        + chars.as_str();
+      truncate_ellipsis(&cap, 9)
+    }
+    None => "App".to_string(),
   }
+}
+
+fn truncate_ellipsis(s: &str, max: usize) -> String {
+  if s.chars().count() <= max {
+    s.to_string()
+  } else {
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('\u{2026}');
+    t
+  }
+}
+
+/// Compact workspace label: its number when the name ends in one
+/// ("Workspace 2" -> "2"), otherwise a short prefix of the name.
+fn workspace_label(name: &str) -> String {
+  match name.rsplit(' ').next() {
+    Some(last) if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) => last.to_string(),
+    _ => truncate_ellipsis(name, 6),
+  }
+}
+
+/// Label for the quick-toggles widget, e.g. `Toggles 1/2` (None if all off).
+fn toggles_label(toggles: &[(String, bool)]) -> Option<String> {
+  let on = toggles.iter().filter(|(_, on)| *on).count();
+  (on > 0).then(|| format!("Toggles {on}/{}", toggles.len()))
 }
 
 /// Convert a dock-core RGBA tuple into an iced color.
@@ -1438,20 +1622,22 @@ fn header_width(state: &AppState, icon_size: f32) -> f32 {
   if workspaces.len() > 1 {
     for ws in &workspaces {
       // ~7px per char at size 11 + button padding/gap.
-      w += ws.name.chars().count() as f32 * 7.0 + 16.0;
+      w += workspace_label(&ws.name).chars().count() as f32 * 7.0 + 16.0;
     }
   }
   for wv in build_widgets(state) {
     let len = match wv {
       WidgetView::Clock { text } => text.chars().count(),
       WidgetView::Battery { label, .. } => label.chars().count(),
-      WidgetView::QuickToggles { toggles } => 4 + toggles.len(),
+      WidgetView::QuickToggles { toggles } => {
+        toggles_label(&toggles).map_or(0, |l| l.chars().count())
+      }
     };
     w += len as f32 * 7.0 + 16.0;
   }
   // Tray chips (S-2): up to 8 chars each plus padding.
   for t in crate::build_tray(state) {
-    w += t.title.chars().count().min(8) as f32 * 7.0 + 14.0;
+    w += tray_label(&t.title, &t.id).chars().count() as f32 * 7.0 + 18.0;
   }
   w.max(icon_size)
 }

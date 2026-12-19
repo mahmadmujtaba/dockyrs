@@ -594,6 +594,17 @@ fn run_dock_ui(state: AppState, backend: Box<dyn Platform>, config_path: &std::p
   #[cfg(feature = "ui")]
   {
     let platform: std::sync::Arc<dyn Platform> = backend.into();
+    // Native Wayland clients cannot position themselves or stay on top, so the
+    // dock would float wherever the compositor puts it. When XWayland is
+    // available, show the dock window through X11 so edge placement and
+    // always-on-top work. Set DOCKYRS_WAYLAND_NATIVE=1 to opt out. The backend
+    // has already connected, so this only affects the window toolkit.
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+      && std::env::var_os("DISPLAY").is_some()
+      && std::env::var_os("DOCKYRS_WAYLAND_NATIVE").is_none()
+    {
+      std::env::remove_var("WAYLAND_DISPLAY");
+    }
     if let Err(e) = dock_ui::run_dock(state, platform, Some(config_path.to_path_buf())) {
       eprintln!("dock ui error: {e}");
       std::process::exit(1);
