@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=dockyrs
+Comment=Cross-platform dock for Linux, macOS and Windows
+Exec=dockyrs --dock
+Icon=dockyrs
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+Keywords=dock;panel;launcher;taskbar;
