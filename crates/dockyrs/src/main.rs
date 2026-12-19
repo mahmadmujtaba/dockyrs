@@ -107,6 +107,21 @@ fn main() {
     return;
   }
 
+  if let Some(pos) = args.iter().position(|a| a == "--auto-hide") {
+    let setting = args.get(pos + 1).map(String::as_str).unwrap_or("on");
+    let enabled = match setting {
+      "on" | "true" => true,
+      "off" | "false" => false,
+      _ => {
+        eprintln!("usage: dockyrs --auto-hide <on|off>");
+        std::process::exit(2);
+      }
+    };
+    apply_and_persist(&mut state, Message::SetAutoHide(enabled), &config_path);
+    println!("auto_hide = {}", state.config.dock.auto_hide);
+    return;
+  }
+
   let entries = dock_ui::build_entries(&state);
   tracing::info!(entries = entries.len(), "dock ready");
 }

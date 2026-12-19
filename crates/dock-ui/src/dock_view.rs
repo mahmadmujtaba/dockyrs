@@ -10,10 +10,19 @@ pub fn shows_running_indicator(entry: &DockEntryView) -> bool {
   entry.running
 }
 
+/// Whether the dock should render its entries, given auto-hide visibility (C-4).
+pub fn is_dock_visible(visible: bool) -> bool {
+  visible
+}
+
 /// Render the dock entries into an iced element (horizontal row).
 ///
-/// Generic over the message type because the dock view does not emit messages.
-pub fn view_dock<M: 'static>(entries: &[DockEntryView]) -> Element<'_, M> {
+/// When `visible` is false (auto-hidden), nothing is rendered. Generic over the
+/// message type because the dock view does not emit messages.
+pub fn view_dock<M: 'static>(entries: &[DockEntryView], visible: bool) -> Element<'_, M> {
+  if !is_dock_visible(visible) {
+    return row![].into();
+  }
   let mut row_widgets = row![].spacing(12).align_y(Alignment::End);
 
   for entry in entries {
@@ -69,5 +78,11 @@ mod tests {
   fn indicator_shown_only_when_running() {
     assert!(shows_running_indicator(&entry(true, 1)));
     assert!(!shows_running_indicator(&entry(false, 0)));
+  }
+
+  #[test]
+  fn visibility_flag_controls_rendering() {
+    assert!(is_dock_visible(true));
+    assert!(!is_dock_visible(false));
   }
 }

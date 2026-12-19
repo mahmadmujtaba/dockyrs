@@ -19,25 +19,34 @@ pub use dock_view::{shows_running_indicator, view_dock};
 #[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
 
-/// Run the iced dock view showing entries with running indicators (C-3, C-7).
+/// Run the iced dock view showing entries with running indicators (C-3, C-7)
+/// and auto-hide visibility (C-4).
 #[cfg(feature = "ui")]
 pub fn run_dock(state: AppState) -> iced::Result {
   struct DockApp {
     entries: Vec<DockEntryView>,
+    auto_hide: dock_core::layout::AutoHide,
   }
   impl DockApp {
-    fn update(&mut self, _msg: DockMessage) -> iced::Task<DockMessage> {
+    fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
+      match msg {
+        DockMessage::Pointer { zone, delta_ms } => {
+          self.auto_hide.advance(zone, delta_ms);
+        }
+      }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
-      view_dock(&self.entries)
+      view_dock(&self.entries, self.auto_hide.is_visible())
     }
   }
   let entries = build_entries(&state);
+  let auto_hide = dock_core::layout::AutoHide::new(state.config.dock.auto_hide);
   let boot = move || {
     (
       DockApp {
         entries: entries.clone(),
+        auto_hide: auto_hide.clone(),
       },
       iced::Task::none(),
     )
@@ -50,7 +59,13 @@ pub fn run_dock(state: AppState) -> iced::Result {
 
 #[cfg(feature = "ui")]
 #[derive(Debug, Clone)]
-pub enum DockMessage {}
+pub enum DockMessage {
+  /// Pointer moved; advance auto-hide visibility (C-4).
+  Pointer {
+    zone: dock_core::layout::PointerZone,
+    delta_ms: u64,
+  },
+}
 
 /// Run the iced launcher for the given app state (features C-1, C-2).
 ///

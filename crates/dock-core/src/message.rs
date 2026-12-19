@@ -3,6 +3,7 @@
 use dock_platform::{AppInfo, WindowEvent, WindowInfo};
 
 use crate::config::Config;
+use crate::layout::PointerZone;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -40,4 +41,8 @@ pub enum Message {
   ApplyConfig(Config),
   /// An OS window event.
   WindowEvent(WindowEvent),
+  /// Set auto-hide mode directly (C-4) and persist it.
+  SetAutoHide(bool),
+  /// Pointer zone changed; advance the auto-hide state machine by `delta_ms`.
+  PointerMoved { zone: PointerZone, delta_ms: u64 },
 }

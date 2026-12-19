@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use crate::command::Command;
 use crate::config::Config;
+use crate::layout::AutoHide;
 use crate::message::Message;
 
 /// The outcome of the most recent launch request (C-1: must be < 500ms).
@@ -39,11 +40,14 @@ pub struct AppState {
   pub launching: Vec<String>,
   /// Result of the most recent launch, if any.
   pub last_launch: Option<LaunchResult>,
+  /// Auto-hide visibility state machine (C-4).
+  pub auto_hide: AutoHide,
 }
 
 impl AppState {
   pub fn new(config: Config) -> Self {
     let pinned = config.dock.pinned_apps.clone();
+    let auto_hide = AutoHide::new(config.dock.auto_hide);
     Self {
       config,
       apps: Vec::new(),
@@ -55,6 +59,7 @@ impl AppState {
       badges: HashMap::new(),
       launching: Vec::new(),
       last_launch: None,
+      auto_hide,
     }
   }
 
@@ -197,7 +202,16 @@ impl AppState {
       }
       Message::ApplyConfig(config) => {
         self.pinned = config.dock.pinned_apps.clone();
+        self.auto_hide.set_enabled(config.dock.auto_hide);
         self.config = config;
+      }
+      Message::SetAutoHide(enabled) => {
+        self.config.dock.auto_hide = enabled;
+        self.auto_hide.set_enabled(enabled);
+        commands.push(Command::SaveConfig(Box::new(self.config.clone())));
+      }
+      Message::PointerMoved { zone, delta_ms } => {
+        self.auto_hide.advance(zone, delta_ms);
       }
       Message::WindowEvent(event) => self.apply_window_event(event),
     }
@@ -243,6 +257,51 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn auto_hide_toggle_persists_and_announces() {
+    let mut state = AppState::new(Config::default());
+    assert!(!state.config.dock.auto_hide);
+    assert!(state.auto_hide.is_visible());
+
+    let cmds = state.update(Message::SetAutoHide(true));
+    assert!(state.config.dock.auto_hide);
+    assert!(matches!(&cmds[0], Command::SaveConfig(cfg) if cfg.dock.auto_hide));
+    assert!(state.auto_hide.is_enabled());
+  }
+
+  #[test]
+  fn auto_hide_responds_to_pointer() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetAutoHide(true));
+    // Hidden initially, then shows immediately at the edge.
+    state.update(Message::PointerMoved {
+      zone: crate::layout::PointerZone::AtEdge,
+      delta_ms: 16,
+    });
+    assert!(state.auto_hide.is_visible());
+    // Away for 100ms -> still visible; another 50ms -> hides.
+    state.update(Message::PointerMoved {
+      zone: crate::layout::PointerZone::Away,
+      delta_ms: 100,
+    });
+    assert!(state.auto_hide.is_visible());
+    state.update(Message::PointerMoved {
+      zone: crate::layout::PointerZone::Away,
+      delta_ms: 50,
+    });
+    assert!(!state.auto_hide.is_visible());
+  }
+
+  #[test]
+  fn applying_config_updates_auto_hide() {
+    let mut state = AppState::new(Config::default());
+    let mut cfg = Config::default();
+    cfg.dock.auto_hide = true;
+    state.update(Message::ApplyConfig(cfg));
+    assert!(state.auto_hide.is_enabled());
+    assert!(!state.auto_hide.is_visible());
   }
 
   #[test]
