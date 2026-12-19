@@ -120,6 +120,8 @@ pub struct DockApp {
   platform: Arc<dyn Platform>,
   /// Config file path to persist pin/order changes (C-2), if known.
   config_path: Option<std::path::PathBuf>,
+  /// Watches the config file for external edits (E-2 hot-reload).
+  watcher: Option<dock_core::storage::ConfigWatcher>,
   /// The dock window id (needed to resize/reposition).
   window: Option<iced::window::Id>,
   /// Current window size in logical pixels.
@@ -154,6 +156,9 @@ impl DockApp {
     let entries_key = entries_fingerprint(&entries);
     let visible = !state.config.dock.auto_hide;
     let magnify = magnify_config_from(&state.config);
+    let watcher = config_path
+      .as_deref()
+      .map(dock_core::storage::ConfigWatcher::new);
     Self {
       state,
       entries,
@@ -169,6 +174,7 @@ impl DockApp {
       menu: None,
       platform,
       config_path,
+      watcher,
       window: None,
       size: iced::Size::new(480.0, 120.0),
       monitor: None,
@@ -330,6 +336,14 @@ impl DockApp {
         // Periodic refresh.
         if self.last_refresh.elapsed() >= Duration::from_millis(REFRESH_MS) {
           self.last_refresh = Instant::now();
+          // E-2: pick up external config edits (theme, pinned apps, etc.).
+          if let Some(config) = self.watcher.as_mut().and_then(|w| w.poll()) {
+            self.state.update(Message::ApplyConfig(config));
+            self.magnify = magnify_config_from(&self.state.config);
+            // Sync the auto-hide visibility with the new setting.
+            self.visible = !self.state.config.dock.auto_hide || self.pointer_inside;
+            self.rebuild_entries();
+          }
           return self.fetch_refresh();
         }
       }
