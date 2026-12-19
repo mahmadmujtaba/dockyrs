@@ -33,6 +33,14 @@ const REFRESH_MS: u64 = 700;
 const PREVIEW_DELAY_MS: u64 = dock_core::preview::PREVIEW_DELAY_MS;
 /// Debounce before clearing the hovered item when the cursor leaves a tile.
 const HOVER_CLEAR_DEBOUNCE_MS: u64 = 120;
+/// Dock chrome layout constants (logical pixels).
+const PILL_RADIUS: f32 = 24.0;
+const PILL_PAD_V: f32 = 8.0;
+const PILL_PAD_H: f32 = 14.0;
+const CHROME_HEIGHT: f32 = 22.0;
+const CHROME_GAP: f32 = 6.0;
+const TRAY_TILE: f32 = 20.0;
+const WINDOW_PAD: f32 = 8.0;
 
 /// A decoded icon, ready to draw without touching the filesystem.
 #[derive(Clone)]
@@ -183,6 +191,10 @@ pub struct DockApp {
   last_pos: iced::Point,
   /// Whether a drag is currently in progress (C-9).
   drag_active: bool,
+  /// Minute-of-epoch of the last clock widget update.
+  last_clock_min: u64,
+  /// Last position the window was moved to (to avoid redundant moves).
+  placed_at: Option<iced::Point>,
 }
 
 impl DockApp {
@@ -228,6 +240,8 @@ impl DockApp {
       press: None,
       last_pos: iced::Point::ORIGIN,
       drag_active: false,
+      last_clock_min: 0,
+      placed_at: None,
     }
   }
 
@@ -363,6 +377,7 @@ impl DockApp {
       }
       DockAppMessage::MonitorSize(size) => {
         self.monitor = Some(size);
+        self.placed_at = None;
         resize_to = Some(self.desired_size());
       }
       DockAppMessage::MonitorRefresh => {
@@ -387,6 +402,27 @@ impl DockApp {
       DockAppMessage::Tick(delta) => {
         if !self.is_animating() {
           self.last_frame = None;
+        }
+        // Keep the clock widget current (updated once per minute).
+        let now_secs = std::time::SystemTime::now()
+          .duration_since(std::time::UNIX_EPOCH)
+          .map(|d| d.as_secs())
+          .unwrap_or(0);
+        let minute = now_secs / 60;
+        if minute != self.last_clock_min {
+          self.last_clock_min = minute;
+          let text = local_clock_text();
+          let mut widgets = self.state.widgets.clone();
+          let mut found = false;
+          for w in &mut widgets {
+            if matches!(w.kind, dock_plugins::BuiltinWidget::Clock) {
+              w.data = dock_plugins::WidgetData::Clock(text.clone());
+              found = true;
+            }
+          }
+          if found {
+            self.state.update(Message::SetWidgets(widgets));
+          }
         }
         self.magnify_amount.advance(delta as f64);
         // Advance the minimize/unminimize animation (N-4).
@@ -693,13 +729,20 @@ impl DockApp {
     // Keep the window sized to its content (including any overlay space) and
     // pinned to the configured edge (C-5).
     let target = resize_to.unwrap_or_else(|| self.desired_size());
-    if (target.width - self.size.width).abs() > 0.5
-      || (target.height - self.size.height).abs() > 0.5
-    {
+    let size_changed = (target.width - self.size.width).abs() > 0.5
+      || (target.height - self.size.height).abs() > 0.5;
+    if size_changed {
       self.size = target;
       if let Some(id) = self.window {
         tasks.push(iced::window::resize(id, target));
-        if let Some(point) = self.edge_position(target) {
+      }
+    }
+    if let Some(id) = self.window {
+      // Always re-place when the size changed or when the monitor became known
+      // / changed (MonitorSize resets `placed_at`).
+      if let Some(point) = self.edge_position(target) {
+        if size_changed || self.placed_at != Some(point) {
+          self.placed_at = Some(point);
           tasks.push(iced::window::move_to(id, point));
         }
       }
@@ -728,6 +771,16 @@ impl DockApp {
       Position::Edge(Edge::Right) => iced::Point::new((screen.width - window.width).max(0.0), 0.0),
     })
   }
+  /// Whether the compact chrome row (workspaces / tray / clock or battery)
+  /// has anything to show.
+  fn has_chrome(&self) -> bool {
+    build_workspaces(&self.state).len() > 1
+      || !self.state.tray.is_empty()
+      || build_widgets(&self.state)
+        .iter()
+        .any(|w| matches!(w, WidgetView::Clock { .. } | WidgetView::Battery { .. }))
+  }
+
   /// The dock's desired window size, derived from the entries and icon size.
   fn desired_size(&self) -> iced::Size {
     // While auto-hidden, the window is a thin strip at the edge that catches
@@ -739,21 +792,42 @@ impl DockApp {
     let cfg = &self.state.config;
     let icon = cfg.appearance.icon_size as f32;
     let spacing = cfg.appearance.spacing as f32;
-    let n = self.entries.len().max(1) as f32;
-    // Icon row width: icon + gaps + pill padding/shadow margin.
-    let icons_w = n * icon + (n - 1.0) * spacing + 36.0;
-    // Header row (workspace switcher + clock) must also fit.
-    let header_w = header_width(&self.state, icon);
-    let mut width = icons_w.max(header_w).max(160.0);
+    let n = self.entries.len();
+    // Base icon row width.
+    let base_w = n.max(1) as f32 * icon.max(28.0) + n.saturating_sub(1) as f32 * spacing;
+    // Reserve horizontal room for hover magnification (worst case: the middle
+    // icon is hovered, growing the row).
+    let magnified_w = if n > 0 {
+      let sizes =
+        dock_core::animation::magnify_sizes_with_amount(n, Some(n / 2), self.magnify, 1.0);
+      let row: f32 = sizes.iter().map(|s| (*s as f32).max(28.0)).sum();
+      row + n.saturating_sub(1) as f32 * spacing
+    } else {
+      0.0
+    };
+    let icons_w = base_w.max(magnified_w);
+    let header_w = if self.has_chrome() {
+      header_width(&self.state, icon)
+    } else {
+      0.0
+    };
+    let mut width = icons_w.max(header_w).max(140.0) + 2.0 * PILL_PAD_H + 2.0 * WINDOW_PAD;
     if self.entries.is_empty() {
-      width = width.max(420.0);
+      width = width.max(360.0);
     }
     if let Some(screen) = self.monitor {
       width = width.min(screen.width.max(160.0));
     }
-    // Icon box + running dot + magnify headroom + pill padding.
-    let mut height = icon * 1.55 + 52.0;
-    // Reserve room above the pill for previews / the window list when shown.
+    // Vertical budget: chrome row (when shown), gap, the tallest an icon can
+    // grow on hover (1.5x) plus the running dot, pill padding and window
+    // padding. Overlays (previews etc.) add height above the pill.
+    let chrome_h = if self.has_chrome() {
+      CHROME_HEIGHT + CHROME_GAP
+    } else {
+      0.0
+    };
+    let icons_h = icon * 1.5 + 9.0;
+    let mut height = chrome_h + icons_h + 2.0 * PILL_PAD_V + 2.0 * WINDOW_PAD;
     height += self.overlay_height();
     iced::Size::new(width, height)
   }
@@ -863,140 +937,175 @@ impl DockApp {
       icons = icons.push(tile);
     }
 
-    // --- Top row: workspaces (N-1) + widgets (S-4) + tray (S-2) -----------
+    // --- Chrome row: workspace dots (left) + clock/tray tiles (right) ------
     let workspaces = build_workspaces(&self.state);
-    let mut header = row![].spacing(3).align_y(Alignment::Center);
+    let tray = crate::build_tray(&self.state);
+    let widgets: Vec<WidgetView> = build_widgets(&self.state);
+    let muted = Color::from_rgba(fg.r, fg.g, fg.b, 0.68);
+
+    let mut chrome = row![].spacing(CHROME_GAP).align_y(Alignment::Center);
     if workspaces.len() > 1 {
       for ws in &workspaces {
-        let label = workspace_label(&ws.name);
-        let full_name = ws.name.clone();
         let id = ws.id;
         let current = ws.current;
-        let btn =
-          iced::widget::button(
-            text(label)
-              .size(10)
-              .color(if current { accent } else { fg }),
-          )
-          .padding([2, 6])
+        let dot_w = if current { 18.0 } else { 6.0 };
+        let dot = container(
+          Space::new()
+            .width(Length::Fixed(dot_w))
+            .height(Length::Fixed(6.0)),
+        )
+        .style(move |_: &iced::Theme| container::Style {
+          background: Some(iced::Background::Color(if current {
+            accent
+          } else {
+            Color::from_rgba(fg.r, fg.g, fg.b, 0.28)
+          })),
+          border: iced::Border {
+            radius: 3.0.into(),
+            ..Default::default()
+          },
+          ..Default::default()
+        });
+        let btn = iced::widget::button(dot)
+          .padding([8, 4])
           .on_press(DockAppMessage::WorkspaceSelected(id))
-          .style(
-            move |_: &iced::Theme, _status| iced::widget::button::Style {
-              background: Some(iced::Background::Color(if current {
-                Color::from_rgba(accent.r, accent.g, accent.b, 0.18)
+          .style(|_: &iced::Theme, status| {
+            let hovered = matches!(status, iced::widget::button::Status::Hovered);
+            iced::widget::button::Style {
+              background: Some(iced::Background::Color(if hovered {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.06)
               } else {
                 Color::TRANSPARENT
               })),
-              text_color: if current { accent } else { fg },
               border: iced::Border {
                 radius: 6.0.into(),
                 ..Default::default()
               },
               ..Default::default()
-            },
-          );
-        header = header.push(
-          tooltip(btn, text(full_name).size(11), tooltip::Position::Top)
+            }
+          });
+        chrome = chrome.push(
+          tooltip(btn, text(ws.name.clone()).size(11), tooltip::Position::Top)
             .style(overlay_panel_style)
             .padding(4),
         );
       }
     }
-    header = header.push(Space::new().width(Length::Fill));
-    let widgets: Vec<WidgetView> = build_widgets(&self.state);
-    for w in widgets {
+    chrome = chrome.push(Space::new().width(Length::Fill));
+
+    // Right cluster: battery, clock, then tray tiles separated by a divider.
+    for w in &widgets {
       match w {
-        WidgetView::Clock { text: t } => {
-          header = header.push(text(t).size(11).color(fg));
-        }
         WidgetView::Battery { label, .. } => {
-          header = header.push(text(label).size(11).color(fg));
+          chrome = chrome.push(text(label.clone()).size(11).color(muted));
         }
-        WidgetView::QuickToggles { toggles } => {
-          if let Some(label) = toggles_label(&toggles) {
-            let detail = toggles
-              .iter()
-              .map(|(n, on)| format!("{n}: {}", if *on { "on" } else { "off" }))
-              .collect::<Vec<_>>()
-              .join("\n");
-            header = header.push(
-              tooltip(
-                text(label).size(11).color(fg),
-                text(detail).size(11),
-                tooltip::Position::Top,
-              )
-              .style(overlay_panel_style)
-              .padding(4),
-            );
-          }
+        WidgetView::Clock { text: t } => {
+          chrome = chrome.push(text(t.clone()).size(12).color(muted));
         }
+        // Quick toggles are surfaced via the plugin API, not as dock chrome.
+        WidgetView::QuickToggles { .. } => {}
       }
     }
-    // Tray items (S-2): small clickable chips beyond the widgets.
-    let tray = crate::build_tray(&self.state);
     if !tray.is_empty() {
-      header = header.push(Space::new().width(Length::Fixed(4.0)));
+      chrome = chrome.push(
+        container(
+          Space::new()
+            .width(Length::Fixed(1.0))
+            .height(Length::Fixed(14.0)),
+        )
+        .style(|_: &iced::Theme| container::Style {
+          background: Some(iced::Background::Color(Color::from_rgba(
+            1.0, 1.0, 1.0, 0.12,
+          ))),
+          ..Default::default()
+        }),
+      );
       for item in tray {
-        let label: String = tray_label(&item.title, &item.id);
+        let name = tray_label(&item.title, &item.id);
+        let initial: String = name.chars().next().unwrap_or('T').to_uppercase().collect();
         let id = item.id.clone();
-        let raw = item.id.clone();
-        let chip = iced::widget::button(text(label).size(10).color(fg))
-          .padding([2, 4])
+        let tip = if item.title.trim().is_empty() || item.title == item.id {
+          item.id.clone()
+        } else {
+          item.title.clone()
+        };
+        let chip = iced::widget::button(text(initial).size(10).color(muted))
+          .width(Length::Fixed(TRAY_TILE))
+          .height(Length::Fixed(TRAY_TILE))
+          .padding(0)
           .on_press(DockAppMessage::TrayActivated(id))
-          .style(
-            move |_: &iced::Theme, _status| iced::widget::button::Style {
+          .style(move |_: &iced::Theme, status| {
+            let hovered = matches!(status, iced::widget::button::Status::Hovered);
+            iced::widget::button::Style {
               background: Some(iced::Background::Color(Color::from_rgba(
-                1.0, 1.0, 1.0, 0.08,
+                1.0,
+                1.0,
+                1.0,
+                if hovered { 0.14 } else { 0.07 },
               ))),
-              text_color: fg,
+              text_color: muted,
               border: iced::Border {
                 radius: 6.0.into(),
                 ..Default::default()
               },
               ..Default::default()
-            },
-          );
-        header = header.push(
-          tooltip(chip, text(raw).size(10), tooltip::Position::Top)
+            }
+          });
+        chrome = chrome.push(
+          tooltip(chip, text(tip).size(10), tooltip::Position::Top)
             .style(overlay_panel_style)
             .padding(4),
         );
       }
     }
 
-    // Empty state: nothing pinned or running yet.
-    let icons_or_hint: Element<'_, DockAppMessage> = if self.entries.is_empty() {
-      container(
-        text("No apps yet \u{2013} launch one or pin it")
-          .size(12)
-          .color(Color::from_rgba(fg.r, fg.g, fg.b, 0.7)),
-      )
-      .padding([10, 8])
+    // --- Content: chrome row + icon row (or an empty-state hint) -----------
+    let body: Element<'_, DockAppMessage> = if self.entries.is_empty() {
+      column![
+        text("No apps pinned")
+          .size(13)
+          .color(Color::from_rgba(fg.r, fg.g, fg.b, 0.85)),
+        text("Launch an app or pin one to the dock")
+          .size(11)
+          .color(Color::from_rgba(fg.r, fg.g, fg.b, 0.55)),
+      ]
+      .spacing(2)
+      .align_x(Alignment::Center)
       .into()
     } else {
       icons.into()
     };
 
-    let content = column![header, icons_or_hint]
-      .spacing(2)
-      .align_x(Alignment::Center);
+    let chrome_el: Option<Element<'_, DockAppMessage>> = self.has_chrome().then(|| {
+      container(chrome)
+        .width(Length::Fill)
+        .height(Length::Fixed(CHROME_HEIGHT))
+        .align_y(Alignment::Center)
+        .into()
+    });
 
-    // Glass pill background.
-    let pill = container(content)
-      .padding([4, 12])
-      .style(move |_: &iced::Theme| container::Style {
-        background: Some(iced::Background::Color(bg)),
-        border: iced::Border {
-          radius: 16.0.into(),
+    let mut content_col = column![].spacing(CHROME_GAP).align_x(Alignment::Center);
+    if let Some(c) = chrome_el {
+      content_col = content_col.push(c);
+    }
+    content_col = content_col.push(container(body).padding([4, 0]));
+    let content = content_col;
+
+    // Glass pill: translucent background, hairline border, soft shadow.
+    let opacity = self.state.config.appearance.transparency.clamp(0.5, 1.0);
+    let pill_bg = Color::from_rgba(bg.r, bg.g, bg.b, (bg.a * opacity).max(0.92));
+    let pill =
+      container(content)
+        .padding([PILL_PAD_V, PILL_PAD_H])
+        .style(move |_: &iced::Theme| container::Style {
+          background: Some(iced::Background::Color(pill_bg)),
+          border: iced::Border {
+            radius: PILL_RADIUS.into(),
+            width: 1.0,
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+          },
           ..Default::default()
-        },
-        shadow: iced::Shadow {
-          color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-          offset: iced::Vector::new(0.0, 2.0),
-          blur_radius: 12.0,
-        },
-        ..Default::default()
-      });
+        });
 
     let mut layers: Vec<Element<'_, DockAppMessage>> = Vec::new();
 
@@ -1130,7 +1239,7 @@ impl DockApp {
         .height(Length::Fill)
         .align_x(Alignment::Center)
         .align_y(Alignment::End)
-        .padding(6),
+        .padding(WINDOW_PAD),
     )
     .on_enter(DockAppMessage::PointerOver(true))
     .on_exit(DockAppMessage::PointerOver(false))
@@ -1247,29 +1356,31 @@ impl DockApp {
         .into()
     };
 
-    // A rounded icon tile (highlighted when keyboard-focused) with a running
-    // dot centred beneath it (C-3).
+    // A rounded tile behind the icon: a soft highlight on hover (or when
+    // keyboard-focused / drop-targeted).
+    let hovered = self.hovered == Some(i);
+    let tile_bg = if focused {
+      Some(Color::from_rgba(1.0, 1.0, 1.0, 0.14))
+    } else if hovered {
+      Some(Color::from_rgba(1.0, 1.0, 1.0, 0.08))
+    } else {
+      None
+    };
     let tile = container(icon_el)
       .width(Length::Fixed(size.max(28.0)))
       .height(Length::Fixed(size))
       .center_x(Length::Fixed(size.max(28.0)))
       .center_y(Length::Fixed(size))
       .style(move |_: &iced::Theme| container::Style {
-        background: if focused {
-          Some(iced::Background::Color(Color::from_rgba(
-            1.0, 1.0, 1.0, 0.12,
-          )))
-        } else {
-          None
-        },
+        background: tile_bg.map(iced::Background::Color),
         border: iced::Border {
-          radius: (size * 0.2).into(),
+          radius: (size * 0.24).into(),
           ..Default::default()
         },
         ..Default::default()
       });
 
-    let mut cell = column![tile].spacing(2).align_x(Alignment::Center);
+    let mut cell = column![tile].spacing(3).align_x(Alignment::Center);
     cell = cell.push(indicator);
 
     // A notification badge floats at the top-right of the cell (S-3).
@@ -1570,7 +1681,7 @@ fn tray_label(title: &str, id: &str) -> String {
         + chars.as_str();
       truncate_ellipsis(&cap, 9)
     }
-    None => "App".to_string(),
+    None => "Tray".to_string(),
   }
 }
 
@@ -1584,24 +1695,30 @@ fn truncate_ellipsis(s: &str, max: usize) -> String {
   }
 }
 
-/// Compact workspace label: its number when the name ends in one
-/// ("Workspace 2" -> "2"), otherwise a short prefix of the name.
-fn workspace_label(name: &str) -> String {
-  match name.rsplit(' ').next() {
-    Some(last) if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) => last.to_string(),
-    _ => truncate_ellipsis(name, 6),
-  }
-}
-
-/// Label for the quick-toggles widget, e.g. `Toggles 1/2` (None if all off).
-fn toggles_label(toggles: &[(String, bool)]) -> Option<String> {
-  let on = toggles.iter().filter(|(_, on)| *on).count();
-  (on > 0).then(|| format!("Toggles {on}/{}", toggles.len()))
-}
-
 /// Convert a dock-core RGBA tuple into an iced color.
 fn rgba(tuple: (u8, u8, u8, u8)) -> Color {
   Color::from_rgba8(tuple.0, tuple.1, tuple.2, tuple.3 as f32 / 255.0)
+}
+
+/// Current local wall-clock time as `HH:MM`, falling back to UTC when the
+/// system `date` command is unavailable (non-Unix).
+fn local_clock_text() -> String {
+  #[cfg(unix)]
+  {
+    if let Ok(out) = std::process::Command::new("date").arg("+%H:%M").output() {
+      if out.status.success() {
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !s.is_empty() {
+          return s;
+        }
+      }
+    }
+  }
+  let secs = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|d| d.as_secs())
+    .unwrap_or(0);
+  format!("{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60)
 }
 
 /// Build the magnification config from the appearance settings (C-8/U-1).
@@ -1614,32 +1731,43 @@ fn magnify_config_from(config: &Config) -> MagnifyConfig {
   }
 }
 
-/// Estimate the header row width (workspace labels + widget text) in pixels so
-/// the dock window is wide enough to show them without clipping (N-1/S-4).
-fn header_width(state: &AppState, icon_size: f32) -> f32 {
-  let mut w = 0.0;
+/// Estimate the chrome row width (workspace dots on the left, clock/battery
+/// and tray tiles on the right) so the dock window fits it without clipping.
+fn header_width(state: &AppState, _icon_size: f32) -> f32 {
+  let mut left = 0.0;
   let workspaces = build_workspaces(state);
   if workspaces.len() > 1 {
     for ws in &workspaces {
-      // ~7px per char at size 11 + button padding/gap.
-      w += workspace_label(&ws.name).chars().count() as f32 * 7.0 + 16.0;
+      // Dot (18 active / 6 inactive) + button padding 8 + row spacing 6.
+      left += if ws.current { 18.0 } else { 6.0 } + 8.0 + CHROME_GAP;
     }
   }
+  let mut right = 0.0;
   for wv in build_widgets(state) {
     let len = match wv {
       WidgetView::Clock { text } => text.chars().count(),
       WidgetView::Battery { label, .. } => label.chars().count(),
-      WidgetView::QuickToggles { toggles } => {
-        toggles_label(&toggles).map_or(0, |l| l.chars().count())
-      }
+      WidgetView::QuickToggles { .. } => 0,
     };
-    w += len as f32 * 7.0 + 16.0;
+    if len > 0 {
+      right += len as f32 * 7.0 + CHROME_GAP;
+    }
   }
-  // Tray chips (S-2): up to 8 chars each plus padding.
-  for t in crate::build_tray(state) {
-    w += tray_label(&t.title, &t.id).chars().count() as f32 * 7.0 + 18.0;
+  if !state.tray.is_empty() {
+    // Divider + one tile per tray item.
+    right += 1.0 + CHROME_GAP;
+    for _ in &state.tray {
+      right += TRAY_TILE + CHROME_GAP;
+    }
   }
-  w.max(icon_size)
+  let total = left + right + CHROME_GAP;
+  if total > 0.0 {
+    total
+  } else if state.tray.is_empty() {
+    0.0
+  } else {
+    TRAY_TILE
+  }
 }
 
 /// Window settings for the dock overlay: transparent, borderless, always on
