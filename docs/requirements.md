@@ -16,8 +16,8 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| P-1 | Linux — X11 | Dock runs on a standard X11 session (Xorg); listed X11 features work. |
-| P-2 | Linux — Wayland | Dock runs on wlroots/Sway **and** GNOME/KDE Wayland sessions; listed Wayland features work or have documented fallbacks. |
+| P-1 | Linux — Wayland | Dock runs on wlroots/Sway **and** GNOME/KDE Wayland sessions; listed Wayland features work or have documented fallbacks. |
+| P-2 | Linux — X11 | Dock runs on a standard X11 session (Xorg); listed X11 features work. |
 | P-3 | macOS | Dock runs on the current and previous macOS major releases; listed features work. |
 | P-4 | Windows | Dock runs on Windows 10/11; listed features work. |
 | P-5 | Consistent cross-platform behavior | Every feature in this document is either implemented or has an explicit documented limitation per OS. Unsupported OSes fail fast at startup with a clear error. |

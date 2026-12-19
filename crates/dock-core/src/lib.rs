@@ -1,0 +1,6 @@
+//! Platform-agnostic core: config, state, layout, and messages.
+
+pub mod config;
+pub mod layout;
+pub mod message;
+pub mod state;

@@ -1,0 +1,19 @@
+[package]
+name = "dockyrs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dock-core.workspace = true
+dock-platform.workspace = true
+dock-backends.workspace = true
+dock-ui.workspace = true
+tracing.workspace = true
+
+[features]
+default = []
+linux-wayland = ["dock-backends/linux-wayland"]
+linux-x11 = ["dock-backends/linux-x11"]
+macos = ["dock-backends/macos"]
+windows = ["dock-backends/windows"]

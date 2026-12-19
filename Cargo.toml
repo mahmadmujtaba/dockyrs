@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dockyrs",
+    "crates/dock-core",
+    "crates/dock-platform",
+    "crates/dock-backends",
+    "crates/dock-plugins",
+    "crates/dock-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+dock-core = { path = "crates/dock-core" }
+dock-platform = { path = "crates/dock-platform" }
+dock-backends = { path = "crates/dock-backends" }
+dock-ui = { path = "crates/dock-ui" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+tracing = "0.1"
