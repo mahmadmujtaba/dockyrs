@@ -60,6 +60,13 @@ fn main() {
     return;
   }
 
+  // C-6 previews: drive hover -> 250ms budget -> build previews with thumbnails.
+  if let Some(pos) = args.iter().position(|a| a == "--previews") {
+    let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
+    run_previews(backend.as_ref(), &mut state, query);
+    return;
+  }
+
   // C-2 pinning commands.
   if let Some(pos) = args.iter().position(|a| a == "--pin") {
     let Some(query) = args.get(pos + 1) else {
@@ -179,6 +186,68 @@ fn run_ui(state: AppState, config_path: PathBuf) {
     let _ = (&state, &config_path);
     eprintln!("built without the `ui` feature; run with --features ui");
     std::process::exit(2);
+  }
+}
+
+/// Drive the C-6 preview pipeline for an app: hover, wait the 250ms budget,
+/// build previews (window + thumbnail via the backend), and print them.
+fn run_previews(backend: &dyn Platform, state: &mut AppState, query: &str) {
+  let app = if query.is_empty() {
+    // Default to the first app with running windows.
+    state
+      .windows
+      .iter()
+      .find(|w| !w.app.is_empty())
+      .map(|w| w.app.clone())
+      .unwrap_or_default()
+  } else {
+    resolve_app(state, query)
+  };
+  if app.is_empty() {
+    eprintln!("no running app to preview");
+    std::process::exit(1);
+  }
+
+  state.update(Message::HoverApp(Some(app.clone())));
+  state.update(Message::HoverAdvanced(dock_core::preview::PREVIEW_DELAY_MS));
+  let due = state.hover.previews_due();
+
+  let windows: Vec<_> = state.windows.iter().filter(|w| w.app == app).collect();
+  let mut previews = Vec::new();
+  for w in &windows {
+    let thumbnail = backend.thumbnail(w.id, 160, 100).ok().flatten();
+    previews.push(dock_core::preview::Preview {
+      window: w.id,
+      title: w.title.clone(),
+      thumbnail,
+    });
+  }
+  let count = previews.len();
+  state.update(Message::SetPreviews {
+    app: app.clone(),
+    previews,
+  });
+
+  println!("app: {app}");
+  println!(
+    "previews_due after {}ms: {due}",
+    dock_core::preview::PREVIEW_DELAY_MS
+  );
+  println!("{count} previews");
+  for p in state.previews.get(&app).map(Vec::as_slice).unwrap_or(&[]) {
+    let thumb = match &p.thumbnail {
+      Some(t) => format!("{}x{}", t.width, t.height),
+      None => "no thumbnail".to_string(),
+    };
+    println!("  - [{}] {} ({thumb})", p.window, p.title);
+  }
+
+  // Preview actions emit commands through the core.
+  if let Some(first) = state.previews.get(&app).and_then(|v| v.first()) {
+    let cmds = state.update(Message::PreviewFocus(first.window));
+    if !cmds.is_empty() {
+      println!("focus command: {:?}", cmds[0]);
+    }
   }
 }
 

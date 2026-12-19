@@ -188,15 +188,18 @@ impl Platform for WaylandBackend {
     max_width: u32,
     max_height: u32,
   ) -> PlatformResult<Option<Thumbnail>> {
-    // Prefer native Wayland capture (wlr-screencopy) when the compositor
-    // supports it; otherwise fall back to XWayland's X11 GetImage.
+    // Prefer XWayland/X11 capture when available: it captures the exact
+    // window via its geometry. Otherwise fall back to native wlr-screencopy
+    // (which can only capture the whole output, scaled).
+    if let Some(fallback) = &self.x11_fallback {
+      if let Some(thumb) = fallback.thumbnail(id, max_width, max_height) {
+        return Ok(Some(thumb));
+      }
+    }
     if self.toplevels.is_some() {
       if let Some(thumb) = crate::wayland_capture::capture_thumbnail(max_width, max_height) {
         return Ok(Some(thumb));
       }
-    }
-    if let Some(fallback) = &self.x11_fallback {
-      return Ok(fallback.thumbnail(id, max_width, max_height));
     }
     Err(PlatformError::Unsupported(
       "window capture is not available on this Wayland session".to_string(),
