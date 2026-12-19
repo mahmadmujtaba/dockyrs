@@ -34,9 +34,28 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+      # This repository uses the SHA-256 git object format. actions/checkout
+      # cannot fetch it (it fetches by object id in a SHA-1 repo -> "couldn't
+      # find remote ref"), so check out by ref in a hash-format-aware repo.
+      - name: Checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          attempt_fetch() {
+            rm -rf .git
+            git init -q --object-format="$1" .
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git fetch --no-tags --depth 1 origin "+${REF}:refs/remotes/origin/checkout" 2>/dev/null
+          }
+          if ! attempt_fetch sha256; then
+            echo "SHA-256 fetch failed for ${REF}; retrying with SHA-1"
+            attempt_fetch sha1
+          fi
+          git checkout -q FETCH_HEAD
+          git --no-pager log -1 --oneline
       - id: version
         name: Resolve and verify the version
         run: |
@@ -78,9 +97,28 @@ jobs:
             artifact: windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.verify.outputs.tag }}
+      # This repository uses the SHA-256 git object format. actions/checkout
+      # cannot fetch it (it fetches by object id in a SHA-1 repo -> "couldn't
+      # find remote ref"), so check out by ref in a hash-format-aware repo.
+      - name: Checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/tags/${{ needs.verify.outputs.tag }}
+        run: |
+          set -eu
+          attempt_fetch() {
+            rm -rf .git
+            git init -q --object-format="$1" .
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git fetch --no-tags --depth 1 origin "+${REF}:refs/remotes/origin/checkout" 2>/dev/null
+          }
+          if ! attempt_fetch sha256; then
+            echo "SHA-256 fetch failed for ${REF}; retrying with SHA-1"
+            attempt_fetch sha1
+          fi
+          git checkout -q FETCH_HEAD
+          git --no-pager log -1 --oneline
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -141,9 +179,28 @@ jobs:
     needs: [verify, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.verify.outputs.tag }}
+      # This repository uses the SHA-256 git object format. actions/checkout
+      # cannot fetch it (it fetches by object id in a SHA-1 repo -> "couldn't
+      # find remote ref"), so check out by ref in a hash-format-aware repo.
+      - name: Checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/tags/${{ needs.verify.outputs.tag }}
+        run: |
+          set -eu
+          attempt_fetch() {
+            rm -rf .git
+            git init -q --object-format="$1" .
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git fetch --no-tags --depth 1 origin "+${REF}:refs/remotes/origin/checkout" 2>/dev/null
+          }
+          if ! attempt_fetch sha256; then
+            echo "SHA-256 fetch failed for ${REF}; retrying with SHA-1"
+            attempt_fetch sha1
+          fi
+          git checkout -q FETCH_HEAD
+          git --no-pager log -1 --oneline
 
       - uses: actions/download-artifact@v4
         with:

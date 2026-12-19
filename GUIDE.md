@@ -116,6 +116,16 @@ Indentation is **2 spaces** (`rustfmt.toml`, `.editorconfig`).
 The build (`crates/dockyrs/build.rs`) embeds the version, short commit SHA,
 commit date and target triple, printed by `dockyrs --version`.
 
+## CI notes
+
+This repository is a **SHA-256 git repository** (`git rev-parse --show-object-format`
+= `sha256`). GitHub Actions' `actions/checkout` can't fetch SHA-256 repositories
+(it fetches by object id in a SHA-1 repo and fails with `couldn't find remote
+ref`), so both workflows check out inline: they `git init --object-format=sha256`
+and fetch the full ref by name (`+${REF}:refs/remotes/origin/checkout`), falling
+back to SHA-1 if the repository is ever converted. Keep new commits/clones in
+SHA-256 format (a SHA-1 clone can't push to this remote).
+
 ## Docs
 
 - `docs/requirements.md` — full feature scope (all features, no MVP split)
