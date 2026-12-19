@@ -10,6 +10,7 @@ dock-platform.workspace = true
 dock-backends.workspace = true
 dock-ui.workspace = true
 tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [features]
 default = []

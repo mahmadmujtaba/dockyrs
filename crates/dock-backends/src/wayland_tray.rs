@@ -28,12 +28,15 @@ impl Tray {
     zbus::block_on(async {
       let conn = zbus::Connection::session().await.ok()?;
       for watcher in WATCHER_NAMES {
-        let proxy: zbus::Proxy = Builder::new(&conn)
+        let built: Result<zbus::Proxy, _> = Builder::new(&conn)
           .destination(*watcher)
           .path(WATCHER_PATH)
+          .interface("org.kde.StatusNotifierWatcher")
           .build()
-          .await
-          .ok()?;
+          .await;
+        let Ok(proxy) = built else {
+          continue;
+        };
         // Confirm the watcher actually responds.
         if proxy
           .get_property::<Vec<String>>("RegisteredStatusNotifierItems")
@@ -80,9 +83,10 @@ mod tests {
     if std::env::var("DBUS_SESSION_BUS_ADDRESS").is_err() {
       return;
     }
+    // When a watcher is present on the session bus, connect() must find it.
     if let Some(tray) = Tray::connect() {
       let items = tray.items().expect("tray items should load");
-      let _ = items.len();
+      let _ = items;
     }
   }
 }

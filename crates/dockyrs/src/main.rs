@@ -3,10 +3,12 @@
 use dock_core::config::Config;
 use dock_core::message::Message;
 use dock_core::state::AppState;
-use dock_platform::Platform;
+use dock_platform::{Capability, Platform};
 
 fn main() {
   init_logging();
+
+  let inspect = std::env::args().any(|a| a == "--inspect");
 
   // TODO(E-2): resolve OS config paths and load the user config.
   let config = Config::default();
@@ -17,6 +19,11 @@ fn main() {
   let backend = select_backend();
   tracing::info!(capabilities = ?backend.capabilities(), "backend ready");
 
+  if inspect {
+    inspect_backend(backend.as_ref());
+    return;
+  }
+
   load_initial_state(backend.as_ref(), &mut state);
   tracing::info!(apps = state.apps.len(), "discovered apps");
   let entries = dock_ui::build_entries(&state);
@@ -24,8 +31,75 @@ fn main() {
 }
 
 fn init_logging() {
-  // Placeholder until a structured subscriber is configured.
-  tracing::info!("dockyrs starting");
+  let _ = tracing_subscriber::fmt()
+    .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+    .try_init();
+}
+
+/// Print a human-readable report of what the backend reports on this session.
+fn inspect_backend(backend: &dyn Platform) {
+  println!("== capabilities ==");
+  let caps = backend.capabilities();
+  for cap in [
+    Capability::Events,
+    Capability::WindowControl,
+    Capability::Workspaces,
+    Capability::Tray,
+    Capability::Hotkeys,
+  ] {
+    let mark = if caps.contains(&cap) { "yes" } else { "no" };
+    println!("  {cap:?}: {mark}");
+  }
+
+  println!("== apps ==");
+  match backend.list_apps() {
+    Ok(apps) => {
+      println!("  {} apps", apps.len());
+      for a in apps.iter().take(10) {
+        println!("  - {} ({})", a.name, a.id);
+      }
+    }
+    Err(e) => println!("  unsupported: {e}"),
+  }
+
+  println!("== windows ==");
+  match backend.list_windows() {
+    Ok(windows) => {
+      println!("  {} windows", windows.len());
+      for w in windows.iter().take(15) {
+        println!(
+          "  - [{}{}] {} — {}",
+          w.id,
+          if w.focused { " focused" } else { "" },
+          if w.minimized { "min " } else { "" },
+          w.title
+        );
+      }
+    }
+    Err(e) => println!("  unsupported: {e}"),
+  }
+
+  println!("== workspaces ==");
+  match backend.workspaces() {
+    Ok(ws) => {
+      println!("  current: {}", ws.current);
+      for w in &ws.all {
+        println!("  - {} ({})", w.name, w.id);
+      }
+    }
+    Err(e) => println!("  unsupported: {e}"),
+  }
+
+  println!("== tray ==");
+  match backend.tray_items() {
+    Ok(items) => {
+      println!("  {} items", items.len());
+      for it in items {
+        println!("  - {} ({})", it.title, it.id);
+      }
+    }
+    Err(e) => println!("  unsupported: {e}"),
+  }
 }
 
 /// Build the platform backend.
