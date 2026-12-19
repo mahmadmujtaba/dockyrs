@@ -11,7 +11,7 @@
 | Async / IPC | `tokio` | File watching, IPC, plugin runtime |
 | Logging | `tracing` | Structured diagnostics |
 | Plugins | `wasmtime` (WASM) — provisional | Sandboxed, portable; revisit vs. native libs |
-| Packaging | `cargo-dist` / per-OS installers | Binaries for all 3 platforms |
+| Packaging | GitHub Actions + `scripts/package*.sh/ps1` | Tag-driven builds; Linux tarball (desktop entry + installer), macOS `.app` bundle, Windows zip (PowerShell installer), SHA-256 checksums |
 
 ## Platform backends
 

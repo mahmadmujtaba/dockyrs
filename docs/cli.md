@@ -10,6 +10,7 @@ is a short-lived invocation; the long-lived dock is started with `--dock`
 |---|---|
 | `--config <path>` | Use a specific config file instead of the per-OS default. |
 | `--json` | Emit a machine-readable JSON snapshot of the dock state (scripting API). |
+| `--version`, `-V` | Print the version, commit and target, e.g. `dockyrs 0.1.0 (a1b2c3d, 2025-01-01, x86_64-unknown-linux-gnu)`. |
 
 ## Apps (C-1)
 

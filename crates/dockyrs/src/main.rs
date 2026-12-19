@@ -12,6 +12,12 @@ fn main() {
   init_logging();
   let args: Vec<String> = std::env::args().collect();
 
+  // `--version` / `-V`: print version metadata and exit (works headless).
+  if args.iter().any(|a| a == "--version" || a == "-V") {
+    print_version();
+    return;
+  }
+
   // Config path: `--config <path>` or the per-OS default.
   let config_path = args
     .iter()
@@ -845,6 +851,29 @@ fn print_stats() {
     trace.worst_ms(),
     trace.sustains_60fps()
   );
+}
+
+/// Print the version string, e.g. `dockyrs 0.1.0 (a1b2c3d, 2025-01-01, linux)`.
+fn print_version() {
+  let version = env!("DOCKYRS_VERSION");
+  let sha = env!("DOCKYRS_GIT_SHA");
+  let date = env!("DOCKYRS_GIT_DATE");
+  let target = env!("DOCKYRS_TARGET");
+  let mut parts: Vec<String> = Vec::new();
+  if !sha.is_empty() {
+    parts.push(sha.to_string());
+  }
+  if !date.is_empty() {
+    parts.push(date.to_string());
+  }
+  if !target.is_empty() {
+    parts.push(target.to_string());
+  }
+  if parts.is_empty() {
+    println!("dockyrs {version}");
+  } else {
+    println!("dockyrs {version} ({})", parts.join(", "));
+  }
 }
 
 fn init_logging() {

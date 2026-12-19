@@ -9,19 +9,23 @@ dock-core.workspace = true
 dock-platform.workspace = true
 dock-plugins.workspace = true
 
+# UI toolkit. Common features are enabled on every OS; X11/Wayland windowing
+# (and Linux theme detection) are only pulled in on Linux.
 iced = { version = "0.14", optional = true, default-features = false, features = [
   "tiny-skia",
   "web-colors",
   "thread-pool",
+  "image",
+  "smol",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { version = "0.14", optional = true, default-features = false, features = [
   "linux-theme-detection",
   "x11",
   "wayland",
-  "image",
-  "smol",
 ] }
 
 [features]
 default = []
 ui = ["dep:iced"]
-
-
