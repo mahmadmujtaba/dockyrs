@@ -1,0 +1,194 @@
+name: Release
+
+# Triggered by a semantic-version tag (vMAJOR.MINOR.PATCH) or manually from the
+# Actions tab with an existing tag. Builds release artifacts per OS, verifies
+# the tag matches VERSION/Cargo.toml, and publishes a GitHub Release with
+# archives + SHA-256 checksums.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (must exist, e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  verify:
+    name: verify version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: version
+        name: Resolve and verify the version
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          version="${tag#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          ./scripts/check-version.sh "$tag"
+          # The changelog must document the version being released.
+          grep -q "^## \[${version}\]" CHANGELOG.md
+          echo "Releasing $version ($tag)"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            features: "linux-wayland,ui"
+            package_os: linux
+            artifact: linux-x86_64
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            features: "macos,ui"
+            package_os: macos
+            artifact: macos-arm64
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            features: "windows,ui"
+            package_os: windows
+            artifact: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary (Linux / macOS)
+        if: matrix.package_os != 'windows'
+        run: >
+          cargo build --release -p dockyrs --target ${{ matrix.target }}
+          --features "${{ matrix.features }}"
+
+      - name: Build release binary (Windows)
+        if: matrix.package_os == 'windows'
+        shell: bash
+        run: >
+          cargo build --release -p dockyrs --target ${{ matrix.target }}
+          --features "${{ matrix.features }}"
+
+      - name: Package (Linux / macOS)
+        if: matrix.package_os != 'windows'
+        run: |
+          set -eu
+          mkdir -p dist
+          scripts/package.sh "${{ matrix.package_os }}" "${{ matrix.target }}" \
+            "${{ needs.verify.outputs.version }}" dist
+
+      - name: Package (Windows)
+        if: matrix.package_os == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          pwsh scripts/package-windows.ps1 `
+            -Version "${{ needs.verify.outputs.version }}" `
+            -Dist "dist" `
+            -Binary "target/${{ matrix.target }}/release/dockyrs.exe"
+
+      - name: Smoke-test the binary (--version)
+        if: matrix.package_os == 'windows'
+        shell: pwsh
+        run: target/${{ matrix.target }}/release/dockyrs.exe --version
+
+      - name: Smoke-test the binary (--version)
+        if: matrix.package_os != 'windows'
+        run: ./target/${{ matrix.target }}/release/dockyrs --version
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish GitHub release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -la dist
+
+      - name: Build combined checksums file
+        run: |
+          set -eu
+          cd dist
+          cat ./*.sha256 | sort > SHA256SUMS
+          echo "--- SHA256SUMS ---"
+          cat SHA256SUMS
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          set -eu
+          version="${{ needs.verify.outputs.version }}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${version}" > release-notes.md
+          fi
+          echo "--- release notes ---"
+          cat release-notes.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="${{ needs.verify.outputs.tag }}"
+          version="${{ needs.verify.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* \
+              --title "dockyrs $version" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi

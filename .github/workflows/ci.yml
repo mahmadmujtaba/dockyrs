@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (all crates, all backends, UI + WASM plugins)
+        run: >
+          cargo clippy --workspace --all-targets
+          --features "dock-backends/linux-wayland,dock-ui/ui,dock-plugins/wasm"
+          -- -D warnings
+
+  test:
+    name: test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            features: "dock-backends/linux-wayland,dock-ui/ui"
+          - name: macos
+            os: macos-latest
+            features: "dock-backends/macos,dock-ui/ui"
+          - name: windows
+            os: windows-latest
+            features: "dock-backends/windows,dock-ui/ui"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test workspace
+        run: cargo test --workspace --features "${{ matrix.features }}"
+      - name: Test X11 backend (Linux)
+        if: matrix.name == 'linux'
+        run: cargo test -p dock-backends --features linux-x11
+
+  check-wasm-plugins:
+    name: plugins (wasm host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p dock-plugins --features wasm
+
+  version-consistency:
+    name: version consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION, Cargo.toml and CHANGELOG agree
+        run: |
+          set -eu
+          root_version="$(tr -d '[:space:]' < VERSION)"
+          ./scripts/check-version.sh "v${root_version}"
+          grep -q "^## \[${root_version}\]" CHANGELOG.md
