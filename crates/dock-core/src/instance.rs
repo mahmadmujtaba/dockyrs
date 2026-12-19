@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 /// Dropping it releases the lock and removes the file.
 pub struct InstanceLock {
   path: PathBuf,
-  _file: File,
+  /// The open lock file. Kept in an `Option` so `Drop` can close the handle
+  /// *before* removing the path (on Windows an open file cannot be deleted).
+  file: Option<File>,
 }
 
 impl InstanceLock {
@@ -30,9 +32,10 @@ impl InstanceLock {
       Ok(mut file) => {
         // Record our PID so a stale lock can be diagnosed.
         let _ = writeln!(file, "{}", std::process::id());
+        let _ = file.flush();
         Ok(Some(Self {
           path: path.to_path_buf(),
-          _file: file,
+          file: Some(file),
         }))
       }
       Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -54,6 +57,8 @@ impl InstanceLock {
 
 impl Drop for InstanceLock {
   fn drop(&mut self) {
+    // Close the handle first: Windows refuses to delete an open file.
+    self.file.take();
     let _ = std::fs::remove_file(&self.path);
   }
 }
@@ -66,13 +71,64 @@ fn is_stale(path: &Path) -> bool {
   let Ok(pid) = text.trim().parse::<u32>() else {
     return true;
   };
-  // On Linux, /proc/<pid> exists iff the process is alive.
-  let proc_ok = Path::new("/proc").exists();
-  if proc_ok {
-    !Path::new(&format!("/proc/{pid}")).exists()
-  } else {
-    false
+  !process_is_alive(pid)
+}
+
+/// Whether a process with `pid` currently exists.
+///
+/// Platform-specific, using only what is available without extra system
+/// crates:
+/// - Linux: `/proc/<pid>` exists iff the process is alive.
+/// - Other Unix (macOS/BSD): `kill(pid, 0)` via libc.
+/// - Windows: `tasklist` filtered to the PID.
+///
+/// When liveness cannot be determined the PID is treated as alive so a
+/// running instance is never displaced.
+#[cfg(target_os = "linux")]
+fn process_is_alive(pid: u32) -> bool {
+  Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_is_alive(pid: u32) -> bool {
+  // `kill(pid, 0)` performs error checking without sending a signal:
+  // 0 => alive or owned by us; -1 with EPERM => alive (owned by another user);
+  // -1 with ESRCH => no such process.
+  let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+  if rc == 0 {
+    return true;
   }
+  // EPERM means the process exists but is not ours to signal.
+  std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied
+}
+
+#[cfg(windows)]
+fn process_is_alive(pid: u32) -> bool {
+  // `tasklist /FI "PID eq <pid>" /NH /FO CSV` prints one quoted line with the
+  // PID when the process exists, or an info line when it does not.
+  let output = std::process::Command::new("tasklist")
+    .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+    .output();
+  match output {
+    Ok(out) => {
+      let text = String::from_utf8_lossy(&out.stdout);
+      // A matching row starts with "\"Image Name\",\"<pid>\",...
+      text.lines().any(|line| {
+        line
+          .split(',')
+          .nth(1)
+          .map(|field| field.trim().trim_matches('"') == pid.to_string())
+          .unwrap_or(false)
+      })
+    }
+    // If tasklist is unavailable, assume alive (do not displace a lock).
+    Err(_) => true,
+  }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn process_is_alive(_pid: u32) -> bool {
+  true
 }
 
 /// Default lock path (next to the config file).
@@ -101,6 +157,7 @@ mod tests {
     drop(first);
     let third = InstanceLock::acquire(&path).unwrap();
     assert!(third.is_some());
+    drop(third);
     std::fs::remove_dir_all(&dir).ok();
   }
 
@@ -109,10 +166,30 @@ mod tests {
     let dir = std::env::temp_dir().join(format!("dockyrs-lock-stale-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("dockyrs.lock");
-    // Write a lock with a PID that cannot exist.
-    std::fs::write(&path, "999999999\n").unwrap();
+    // A PID that cannot exist: larger than any OS pid limit.
+    std::fs::write(&path, "2147483647\n").unwrap();
+    assert!(
+      !super::process_is_alive(2147483647),
+      "the probe PID should not be alive"
+    );
     let lock = InstanceLock::acquire(&path).unwrap();
     assert!(lock.is_some(), "a stale lock should be reclaimed");
+    drop(lock);
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn a_live_pid_is_not_stale() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-lock-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dockyrs.lock");
+    // Our own PID is alive: the lock must be treated as held.
+    std::fs::write(&path, format!("{}\n", std::process::id())).unwrap();
+    let lock = InstanceLock::acquire(&path).unwrap();
+    assert!(
+      lock.is_none(),
+      "a lock held by a live PID must not be stolen"
+    );
     std::fs::remove_dir_all(&dir).ok();
   }
 }

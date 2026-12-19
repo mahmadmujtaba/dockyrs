@@ -11,3 +11,7 @@ serde.workspace = true
 toml.workspace = true
 tracing.workspace = true
 directories.workspace = true
+
+# Process liveness probe (single-instance lock, R-5) on non-Linux Unix.
+[target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
+libc = "0.2"

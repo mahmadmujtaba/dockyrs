@@ -116,12 +116,19 @@ impl Config {
     Ok(config)
   }
 
-  /// Serialize to TOML and write atomically.
+  /// Serialize to TOML and write atomically (write temp, then rename).
+  ///
+  /// On Windows, renaming over an existing file fails, so the destination is
+  /// removed first and the rename is retried.
   pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
     let text = toml::to_string_pretty(self).map_err(ConfigError::Serialize)?;
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text).map_err(ConfigError::Io)?;
-    std::fs::rename(&tmp, path).map_err(ConfigError::Io)?;
+    if std::fs::rename(&tmp, path).is_err() {
+      // Windows: an existing destination blocks rename; replace it.
+      let _ = std::fs::remove_file(path);
+      std::fs::rename(&tmp, path).map_err(ConfigError::Io)?;
+    }
     Ok(())
   }
 }

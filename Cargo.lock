@@ -821,6 +821,7 @@ dependencies = [
  "directories",
  "dock-platform",
  "dock-plugins",
+ "libc",
  "serde",
  "toml",
  "tracing",
