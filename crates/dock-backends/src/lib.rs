@@ -24,6 +24,9 @@ pub mod wayland;
 #[cfg(feature = "linux-x11")]
 pub mod x11;
 
+#[cfg(feature = "linux-x11")]
+pub mod x11_hotkeys;
+
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_toplevel;
 

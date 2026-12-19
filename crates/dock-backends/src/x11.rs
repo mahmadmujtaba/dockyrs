@@ -15,6 +15,7 @@ pub struct X11Backend {
   ewmh: Ewmh,
   tray: Option<Tray>,
   events: EventChannel,
+  hotkeys: std::sync::Mutex<Option<crate::x11_hotkeys::HotkeyManager>>,
 }
 
 impl X11Backend {
@@ -27,6 +28,7 @@ impl X11Backend {
       ewmh,
       tray: Tray::connect(),
       events: EventChannel::new(),
+      hotkeys: std::sync::Mutex::new(None),
     })
   }
 }
@@ -86,10 +88,18 @@ impl Platform for X11Backend {
     }
   }
 
-  fn register_hotkeys(&self, _keys: &[Hotkey]) -> PlatformResult<()> {
-    Err(PlatformError::Unsupported(
-      "global hotkeys on X11 need a window manager or compositor binding".to_string(),
-    ))
+  fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()> {
+    let mut guard = self.hotkeys.lock().unwrap();
+    if let Some(existing) = guard.as_ref() {
+      existing.stop();
+    }
+    if keys.is_empty() {
+      *guard = None;
+      return Ok(());
+    }
+    let manager = crate::x11_hotkeys::HotkeyManager::start(keys, self.events.sender())?;
+    *guard = Some(manager);
+    Ok(())
   }
 
   fn capabilities(&self) -> Vec<Capability> {
@@ -97,6 +107,7 @@ impl Platform for X11Backend {
       Capability::WindowControl,
       Capability::Workspaces,
       Capability::Events,
+      Capability::Hotkeys,
     ];
     if self.tray.is_some() {
       caps.push(Capability::Tray);
@@ -122,9 +133,16 @@ mod tests {
     if let Ok(backend) = X11Backend::new() {
       let caps = backend.capabilities();
       assert!(caps.contains(&Capability::WindowControl));
+      assert!(caps.contains(&Capability::Hotkeys));
       assert!(backend.list_apps().is_ok());
       assert!(backend.list_windows().is_ok());
       assert!(backend.workspaces().is_ok());
+      // Grabbing a key combination should succeed on a real X11 display.
+      let hk = vec![Hotkey {
+        keys: "Ctrl+Alt+F12".to_string(),
+        action: "test-action".to_string(),
+      }];
+      assert!(backend.register_hotkeys(&hk).is_ok());
     }
   }
 }

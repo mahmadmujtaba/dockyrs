@@ -69,6 +69,8 @@ pub enum WindowEvent {
   WindowClosed(WindowId),
   WindowFocused(WindowId),
   WorkspaceChanged(WorkspaceId),
+  /// A registered global hotkey was pressed; carries the action name.
+  HotkeyPressed(String),
 }
 
 /// A capability the backend can provide on the current session.

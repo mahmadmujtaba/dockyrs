@@ -122,6 +122,9 @@ impl AppState {
         }
       }
       WindowEvent::WorkspaceChanged(id) => self.current_workspace = id,
+      WindowEvent::HotkeyPressed(_) => {
+        // Hotkey actions are dispatched by the caller that consumes events.
+      }
       WindowEvent::AppLaunched(_) | WindowEvent::AppClosed(_) => {}
     }
   }
