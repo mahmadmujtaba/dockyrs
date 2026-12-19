@@ -3,12 +3,14 @@
 use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo, WorkspaceInfo};
 use std::collections::HashMap;
 
+use crate::animation::MinimizeAnim;
 use crate::command::Command;
 use crate::config::Config;
 use crate::drag::DragState;
 use crate::layout::AutoHide;
 use crate::message::Message;
 use crate::preview::{HoverState, Preview};
+use crate::switcher::{Switcher, SwitcherEntry};
 
 /// The outcome of the most recent launch request (C-1: must be < 500ms).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +54,10 @@ pub struct AppState {
   pub exposed_app: Option<String>,
   /// Drag-and-drop state (C-9).
   pub drag: DragState,
+  /// App-switcher state (N-3).
+  pub switcher: Switcher,
+  /// Minimize/unminimize animation (N-4).
+  pub minimize_anim: MinimizeAnim,
 }
 
 impl AppState {
@@ -74,6 +80,8 @@ impl AppState {
       previews: HashMap::new(),
       exposed_app: None,
       drag: DragState::new(),
+      switcher: Switcher::new(),
+      minimize_anim: MinimizeAnim::new(200.0),
     }
   }
 
@@ -257,6 +265,21 @@ impl AppState {
       Message::ExposeWindows(app) => {
         self.exposed_app = if app.is_empty() { None } else { Some(app) };
       }
+      // N-2: clicking an app in the dock. One window -> focus it directly;
+      // multiple windows -> open its window list.
+      Message::ActivateApp(app) => {
+        let ids: Vec<WindowId> = self.windows_for(&app).into_iter().map(|w| w.id).collect();
+        match ids.len() {
+          0 => {}
+          1 => {
+            self.exposed_app = None;
+            commands.push(Command::FocusWindow(ids[0]));
+          }
+          _ => {
+            self.exposed_app = Some(app);
+          }
+        }
+      }
       Message::WindowActivated(window) => {
         self.exposed_app = None;
         commands.push(Command::FocusWindow(window));
@@ -264,6 +287,34 @@ impl AppState {
       Message::WindowMinimized(window) => {
         commands.push(Command::MinimizeWindow(window));
       }
+      // N-3 app switcher over dock-managed windows.
+      Message::SwitcherOpen => {
+        // Most-recent first: focused window, then the rest in order.
+        let mut entries: Vec<SwitcherEntry> = self
+          .windows
+          .iter()
+          .map(|w| SwitcherEntry {
+            window: w.id,
+            app: w.app.clone(),
+            title: w.title.clone(),
+          })
+          .collect();
+        if let Some(f) = self.focused_window {
+          if let Some(pos) = entries.iter().position(|e| e.window == f) {
+            let item = entries.remove(pos);
+            entries.insert(0, item);
+          }
+        }
+        self.switcher.open(entries);
+      }
+      Message::SwitcherNext => self.switcher.next(),
+      Message::SwitcherPrev => self.switcher.prev(),
+      Message::SwitcherConfirm => {
+        if let Some(window) = self.switcher.confirm() {
+          commands.push(Command::FocusWindow(window));
+        }
+      }
+      Message::SwitcherCancel => self.switcher.cancel(),
       // C-9 drag-and-drop: the drag state machine computes the drop target and
       // the resulting reorder/pin message, which is applied recursively.
       Message::DragStart { app, from, pinned } => {
@@ -296,6 +347,17 @@ impl AppState {
         self.focused_window = Some(id);
         for w in &mut self.windows {
           w.focused = w.id == id;
+        }
+      }
+      WindowEvent::WindowMinimized { id, minimized } => {
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+          w.minimized = minimized;
+        }
+        // Reflect the OS state in the minimize animation (N-4).
+        if minimized {
+          self.minimize_anim.start_minimize(id);
+        } else {
+          self.minimize_anim.start_restore(id);
         }
       }
       WindowEvent::WorkspaceChanged(id) => self.current_workspace = id,
@@ -383,6 +445,99 @@ mod tests {
     });
     state.update(Message::DragDrop);
     assert!(state.pinned.contains(&"firefox".to_string()));
+  }
+
+  #[test]
+  fn minimize_state_consistent_with_os_and_animates() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetWindows(vec![win(1, "a")]));
+    assert!(!state.windows[0].minimized);
+    assert!(!state.minimize_anim.is_animating());
+
+    // OS reports the window minimized -> state + animation follow.
+    state.update(Message::WindowEvent(WindowEvent::WindowMinimized {
+      id: 1,
+      minimized: true,
+    }));
+    assert!(state.windows[0].minimized);
+    assert!(state.minimize_anim.is_animating());
+    assert_eq!(state.minimize_anim.window, Some(1));
+    assert_eq!(
+      state.minimize_anim.dir,
+      crate::animation::MinimizeDir::Minimize
+    );
+
+    // Restoring animates back out and updates state.
+    state.update(Message::WindowEvent(WindowEvent::WindowMinimized {
+      id: 1,
+      minimized: false,
+    }));
+    assert!(!state.windows[0].minimized);
+    assert_eq!(
+      state.minimize_anim.dir,
+      crate::animation::MinimizeDir::Restore
+    );
+  }
+
+  #[test]
+  fn app_switcher_lists_windows_and_focuses_selection() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetWindows(vec![win(1, "a"), win(2, "b")]));
+    state.update(Message::WindowEvent(WindowEvent::WindowFocused(2)));
+
+    state.update(Message::SwitcherOpen);
+    assert!(state.switcher.open);
+    // Most-recent (focused) window is first, so it's the one highlighted by
+    // default-to-previous => confirm should reach the *other* window.
+    assert_eq!(state.switcher.entries[0].window, 2);
+    assert_eq!(state.switcher.selected().unwrap().window, 1);
+
+    // Confirming focuses the highlighted window and closes the switcher.
+    assert_eq!(
+      state.update(Message::SwitcherConfirm),
+      vec![Command::FocusWindow(1)]
+    );
+    assert!(!state.switcher.open);
+
+    // Cycling works.
+    state.update(Message::SwitcherOpen);
+    state.update(Message::SwitcherNext);
+    state.update(Message::SwitcherNext);
+    assert!(state.switcher.open);
+    state.update(Message::SwitcherCancel);
+    assert!(!state.switcher.open);
+  }
+
+  #[test]
+  fn activate_app_focuses_single_window_or_exposes_list() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetApps(vec![app("firefox"), app("terminal")]));
+    state.update(Message::SetWindows(vec![
+      win(1, "firefox"),
+      win(2, "firefox"),
+      win(3, "terminal"),
+    ]));
+
+    // Single-window app -> focus its window directly (no list).
+    assert_eq!(
+      state.update(Message::ActivateApp("terminal".into())),
+      vec![Command::FocusWindow(3)]
+    );
+    assert!(state.exposed_app.is_none());
+
+    // Multi-window app -> opens its window list instead of focusing.
+    assert!(state
+      .update(Message::ActivateApp("firefox".into()))
+      .is_empty());
+    assert_eq!(state.exposed_app.as_deref(), Some("firefox"));
+
+    // Selecting a window from that list focuses it (within 150ms: it is an
+    // immediate command) and clears the list.
+    assert_eq!(
+      state.update(Message::WindowActivated(2)),
+      vec![Command::FocusWindow(2)]
+    );
+    assert!(state.exposed_app.is_none());
   }
 
   #[test]

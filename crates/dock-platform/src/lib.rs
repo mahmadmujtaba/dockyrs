@@ -68,6 +68,11 @@ pub enum WindowEvent {
   WindowOpened(WindowInfo),
   WindowClosed(WindowId),
   WindowFocused(WindowId),
+  /// A window was minimized or restored (N-4).
+  WindowMinimized {
+    id: WindowId,
+    minimized: bool,
+  },
   WorkspaceChanged(WorkspaceId),
   /// The set of workspaces changed (added/removed/renamed) (N-1).
   WorkspaceListChanged(Vec<WorkspaceInfo>),

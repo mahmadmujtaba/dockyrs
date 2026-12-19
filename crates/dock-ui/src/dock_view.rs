@@ -79,6 +79,40 @@ pub fn is_dock_visible(visible: bool) -> bool {
   visible
 }
 
+/// Render the app switcher overlay (N-3): the highlighted entry is emphasized.
+///
+/// `on_confirm` is emitted for the highlighted entry when clicked.
+pub fn view_app_switcher<'a, M: 'static + Clone>(
+  entries: &'a [dock_core::switcher::SwitcherEntry],
+  selected: usize,
+  on_confirm: impl Fn(dock_platform::WindowId) -> M + 'a,
+) -> Element<'a, M> {
+  let mut col = column![].spacing(4).padding(8);
+  for (i, entry) in entries.iter().enumerate() {
+    let label = format!("{} — {}", entry.app, entry.title);
+    let text_widget = if i == selected {
+      text(label).size(13)
+    } else {
+      text(label).size(11)
+    };
+    col = col.push(
+      button(text_widget)
+        .width(Length::Fill)
+        .padding(4)
+        .on_press(on_confirm(entry.window)),
+    );
+  }
+  container(col).padding(6).into()
+}
+
+/// Render a minimize/unminimize animation as a scaled box (N-4): the box
+/// shrinks toward the dock when minimizing (progress 0→1) and grows when
+/// restoring. Returns the box size for the given animation progress.
+pub fn minimize_box_size(progress: f64, full: f32, rest: f32) -> f32 {
+  let p = progress.clamp(0.0, 1.0) as f32;
+  full + (rest - full) * p
+}
+
 /// Render the workspace switcher (N-1): one button per workspace, with the
 /// current workspace highlighted. Clicking emits `on_select(id)`.
 pub fn view_workspace_switcher<'a, M: 'static + Clone>(
@@ -226,6 +260,15 @@ mod tests {
   fn visibility_flag_controls_rendering() {
     assert!(is_dock_visible(true));
     assert!(!is_dock_visible(false));
+  }
+
+  #[test]
+  fn minimize_box_shrinks_and_grows() {
+    // Minimize: progress 0 -> full size, progress 1 -> rest (small).
+    assert_eq!(minimize_box_size(0.0, 200.0, 40.0), 200.0);
+    assert_eq!(minimize_box_size(1.0, 200.0, 40.0), 40.0);
+    let mid = minimize_box_size(0.5, 200.0, 40.0);
+    assert!(mid > 40.0 && mid < 200.0);
   }
 
   #[test]

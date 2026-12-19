@@ -94,6 +94,39 @@ fn main() {
     return;
   }
 
+  // N-3: app switcher over dock-managed windows.
+  if args.iter().any(|a| a == "--switcher") {
+    state.update(Message::SwitcherOpen);
+    if !state.switcher.open {
+      eprintln!("no windows to switch between");
+      std::process::exit(1);
+    }
+    println!(
+      "switcher ({} windows), highlighted:",
+      state.switcher.entries.len()
+    );
+    for (i, e) in state.switcher.entries.iter().enumerate() {
+      println!(
+        "  {} [{}] {} — {}",
+        if i == state.switcher.index { ">" } else { " " },
+        e.window,
+        e.app,
+        e.title
+      );
+    }
+    // Cycle once, then confirm -> focuses the highlighted window.
+    state.update(Message::SwitcherNext);
+    let cmds = state.update(Message::SwitcherConfirm);
+    for cmd in cmds {
+      if let Err(e) = dispatch(backend.as_ref(), cmd) {
+        eprintln!("focus failed: {e}");
+        std::process::exit(1);
+      }
+    }
+    println!("focused highlighted window");
+    return;
+  }
+
   // N-1: workspace switcher — show all workspaces with the current highlighted.
   if args.iter().any(|a| a == "--workspaces") {
     let entries = dock_ui::build_workspaces(&state);

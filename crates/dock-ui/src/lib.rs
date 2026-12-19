@@ -15,9 +15,9 @@ mod launcher;
 
 #[cfg(feature = "ui")]
 pub use dock_view::{
-  drop_indicator_index, previews_visible, shows_pin_target, shows_running_indicator, view_dock,
-  view_dock_magnified, view_preview_list, view_window_list, view_workspace_switcher,
-  window_list_visible,
+  drop_indicator_index, minimize_box_size, previews_visible, shows_pin_target,
+  shows_running_indicator, view_app_switcher, view_dock, view_dock_magnified, view_preview_list,
+  view_window_list, view_workspace_switcher, window_list_visible,
 };
 
 #[cfg(feature = "ui")]
@@ -44,6 +44,10 @@ pub fn run_dock(state: AppState) -> iced::Result {
     drag: dock_core::drag::DragState,
     /// Workspace switcher entries (N-1).
     workspaces: Vec<WorkspaceEntryView>,
+    /// App switcher state (N-3).
+    switcher: dock_core::switcher::Switcher,
+    /// Minimize animation (N-4).
+    minimize_anim: dock_core::animation::MinimizeAnim,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -98,11 +102,33 @@ pub fn run_dock(state: AppState) -> iced::Result {
         DockMessage::SelectWorkspace(_) => {
           // The host dispatches Command::SwitchWorkspace.
         }
+        DockMessage::SwitcherOpen(entries) => self.switcher.open(entries),
+        DockMessage::SwitcherNext => self.switcher.next(),
+        DockMessage::SwitcherPrev => self.switcher.prev(),
+        DockMessage::SwitcherConfirm => {
+          let _ = self.switcher.confirm();
+        }
+        DockMessage::SwitcherConfirmWindow(_id) => {
+          let _ = self.switcher.confirm();
+        }
+        DockMessage::SwitcherCancel => self.switcher.cancel(),
+        DockMessage::MinimizeTick(delta) => {
+          self.minimize_anim.advance(delta);
+        }
       }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
       let switcher = view_workspace_switcher(&self.workspaces, DockMessage::SelectWorkspace);
+      // N-3: app switcher overlay when open.
+      if self.switcher.open {
+        let overlay = view_app_switcher(
+          &self.switcher.entries,
+          self.switcher.index,
+          DockMessage::SwitcherConfirmWindow,
+        );
+        return iced::widget::column![overlay].into();
+      }
       let dock = view_dock_magnified(
         &self.entries,
         self.auto_hide.is_visible(),
@@ -157,6 +183,8 @@ pub fn run_dock(state: AppState) -> iced::Result {
         magnify_amount: dock_core::animation::Animation::new(0.0, 150.0),
         drag: dock_core::drag::DragState::new(),
         workspaces: build_workspaces(&state),
+        switcher: dock_core::switcher::Switcher::new(),
+        minimize_anim: dock_core::animation::MinimizeAnim::new(200.0),
       },
       iced::Task::none(),
     )
@@ -200,7 +228,10 @@ pub enum DockMessage {
     pinned: bool,
   },
   /// Pointer moved over a dock slot while dragging (C-9).
-  DragHover { index: usize, pinned_count: usize },
+  DragHover {
+    index: usize,
+    pinned_count: usize,
+  },
   /// Pointer left the dock while dragging (C-9).
   DragHoverNone,
   /// Cancel the drag (C-9).
@@ -209,6 +240,19 @@ pub enum DockMessage {
   DragDrop,
   /// Switch to a workspace (N-1).
   SelectWorkspace(u64),
+  /// Open the app switcher with the given window list (N-3).
+  SwitcherOpen(Vec<dock_core::switcher::SwitcherEntry>),
+  /// Cycle the app switcher highlight (N-3).
+  SwitcherNext,
+  SwitcherPrev,
+  /// Confirm the highlighted app-switcher window (N-3).
+  SwitcherConfirm,
+  /// Pick a specific window from the app switcher (N-3).
+  SwitcherConfirmWindow(dock_platform::WindowId),
+  /// Cancel the app switcher (N-3).
+  SwitcherCancel,
+  /// Advance the minimize animation (N-4).
+  MinimizeTick(f64),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).

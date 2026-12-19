@@ -78,6 +78,76 @@ impl Animation {
   }
 }
 
+/// Direction of a minimize animation (N-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinimizeDir {
+  /// Window shrinking into its dock item.
+  Minimize,
+  /// Window restoring out of its dock item.
+  Restore,
+}
+
+/// A minimize/unminimize animation (N-4).
+#[derive(Debug, Clone)]
+pub struct MinimizeAnim {
+  /// The window being animated, if any.
+  pub window: Option<u64>,
+  /// Direction of the current animation.
+  pub dir: MinimizeDir,
+  /// Progress 0..=1 (0 = start, 1 = finished).
+  pub progress: f64,
+  /// Duration in milliseconds.
+  pub duration_ms: f64,
+}
+
+impl MinimizeAnim {
+  pub fn new(duration_ms: f64) -> Self {
+    Self {
+      window: None,
+      dir: MinimizeDir::Minimize,
+      progress: 1.0,
+      duration_ms,
+    }
+  }
+
+  /// Start the minimize animation for a window.
+  pub fn start_minimize(&mut self, window: u64) {
+    self.window = Some(window);
+    self.dir = MinimizeDir::Minimize;
+    self.progress = 0.0;
+  }
+
+  /// Start the restore animation for a window.
+  pub fn start_restore(&mut self, window: u64) {
+    self.window = Some(window);
+    self.dir = MinimizeDir::Restore;
+    self.progress = 0.0;
+  }
+
+  /// Advance by `delta_ms`; returns `true` while still animating.
+  pub fn advance(&mut self, delta_ms: f64) -> bool {
+    if self.progress >= 1.0 {
+      return false;
+    }
+    let step = if self.duration_ms > 0.0 {
+      delta_ms / self.duration_ms
+    } else {
+      1.0
+    };
+    self.progress = (self.progress + step).clamp(0.0, 1.0);
+    self.progress < 1.0
+  }
+
+  pub fn is_animating(&self) -> bool {
+    self.progress < 1.0 && self.window.is_some()
+  }
+
+  /// The eased progress (0..=1) for rendering.
+  pub fn eased(&self) -> f64 {
+    ease_out_cubic(self.progress)
+  }
+}
+
 /// Magnification parameters for the dock.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MagnifyConfig {
@@ -227,6 +297,30 @@ mod tests {
     }
     assert!((ease_out_cubic(0.0) - 0.0).abs() < 1e-9);
     assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-9);
+  }
+
+  #[test]
+  fn minimize_and_restore_animations_progress() {
+    let mut a = MinimizeAnim::new(200.0);
+    assert!(!a.is_animating());
+    a.start_minimize(42);
+    assert!(a.is_animating());
+    assert_eq!(a.dir, MinimizeDir::Minimize);
+    assert!((a.progress - 0.0).abs() < 1e-9);
+    // Runs for ~12 frames at 60fps (200ms).
+    let mut frames = 0;
+    while a.advance(FRAME_MS) {
+      frames += 1;
+      assert!(frames < 100);
+    }
+    assert!(!a.is_animating());
+    assert!((a.progress - 1.0).abs() < 1e-9);
+
+    a.start_restore(43);
+    assert_eq!(a.dir, MinimizeDir::Restore);
+    assert!(a.is_animating());
+    a.advance(1000.0);
+    assert!(!a.is_animating());
   }
 
   #[test]

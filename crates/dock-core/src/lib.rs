@@ -9,3 +9,4 @@ pub mod message;
 pub mod preview;
 pub mod state;
 pub mod storage;
+pub mod switcher;

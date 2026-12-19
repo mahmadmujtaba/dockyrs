@@ -64,6 +64,9 @@ pub enum Message {
   PreviewMinimize(WindowId),
   /// Expose all windows of an app (C-7); empty string clears it.
   ExposeWindows(String),
+  /// Clicking an app in the dock (N-2): focus its single window, or open its
+  /// window list when it has multiple windows.
+  ActivateApp(String),
   /// Pick a window from the exposed list: focus it and clear the exposure.
   WindowActivated(WindowId),
   /// Minimize a window from the exposed list.
@@ -82,4 +85,14 @@ pub enum Message {
   DragCancel,
   /// Finish the drag, applying the drop target if any.
   DragDrop,
+  /// Open the app switcher listing dock-managed windows (N-3).
+  SwitcherOpen,
+  /// Cycle the switcher highlight forward.
+  SwitcherNext,
+  /// Cycle the switcher highlight backward.
+  SwitcherPrev,
+  /// Confirm the highlighted window: focus it and close the switcher.
+  SwitcherConfirm,
+  /// Close the switcher without focusing.
+  SwitcherCancel,
 }
