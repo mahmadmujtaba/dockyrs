@@ -90,6 +90,8 @@ pub struct RefreshData {
   pub workspaces: Option<dock_platform::WorkspaceState>,
   pub tray: Option<Vec<dock_platform::TrayItem>>,
   pub previews: Option<(String, Vec<dock_core::preview::Preview>)>,
+  /// Backend window events queued since the last poll.
+  pub events: Vec<dock_platform::WindowEvent>,
 }
 
 /// The dock window application state.
@@ -258,6 +260,7 @@ impl DockApp {
         let windows = platform.list_windows().unwrap_or_default();
         let workspaces = platform.workspaces().ok();
         let tray = platform.tray_items().ok();
+        let events = platform.poll_events();
         let previews = match hover_app {
           Some(app) if previews_due => {
             let wins: Vec<_> = windows.iter().filter(|w| w.app == app).cloned().collect();
@@ -279,6 +282,7 @@ impl DockApp {
           workspaces,
           tray,
           previews,
+          events,
         }
       },
       DockAppMessage::Refreshed,
@@ -302,6 +306,10 @@ impl DockApp {
       }
       DockAppMessage::Tick(delta) => {
         self.magnify_amount.advance(delta as f64);
+        // Advance the minimize/unminimize animation (N-4).
+        if self.state.minimize_anim.is_animating() {
+          self.state.minimize_anim.advance(delta as f64);
+        }
         // Debounced hover clear: only drop the hovered item when the pointer is
         // no longer inside the dock window (moving between tiles or a transient
         // window resize should not clear it).
@@ -352,6 +360,11 @@ impl DockApp {
         return self.fetch_refresh();
       }
       DockAppMessage::Refreshed(data) => {
+        // Apply any queued backend window events first (focus/minimize sync,
+        // workspace changes, N-4).
+        for event in data.events {
+          self.state.update(Message::WindowEvent(event));
+        }
         // Exclude the dock's own window (on X11 the dock window is itself an
         // XWayland client, reported with an empty WM_CLASS as `pid:<ours>`).
         let own_pid = format!("pid:{}", std::process::id());
@@ -678,6 +691,9 @@ impl DockApp {
     if self.state.switcher.open {
       h = h.max(self.state.switcher.entries.len() as f32 * 26.0 + 28.0);
     }
+    if self.state.minimize_anim.is_animating() {
+      h = h.max(110.0);
+    }
     h
   }
 
@@ -891,6 +907,35 @@ impl DockApp {
           .width(Length::Fill)
           .align_x(Alignment::Center)
           .padding([0, 8])
+          .into(),
+      );
+    }
+
+    // Minimize/unminimize animation (N-4): a box scaling from the window size
+    // toward the dock item (minimize) or back out (restore).
+    if self.state.minimize_anim.is_animating() {
+      let anim = &self.state.minimize_anim;
+      let box_size = dock_view::minimize_box_size(anim.eased(), 140.0, 18.0);
+      let box_el: Element<'_, DockAppMessage> = container(
+        Space::new()
+          .width(Length::Fixed(box_size))
+          .height(Length::Fixed(box_size * 0.7)),
+      )
+      .style(|_: &iced::Theme| container::Style {
+        background: Some(iced::Background::Color(Color::from_rgba(
+          0.35, 0.5, 0.85, 0.75,
+        ))),
+        border: iced::Border {
+          radius: 8.0.into(),
+          ..Default::default()
+        },
+        ..Default::default()
+      })
+      .into();
+      layers.push(
+        container(box_el)
+          .width(Length::Fill)
+          .align_x(Alignment::Center)
           .into(),
       );
     }
