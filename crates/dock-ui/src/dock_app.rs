@@ -525,13 +525,27 @@ impl DockApp {
             Named::Home => self.focus = if len > 0 { Some(0) } else { None },
             Named::End => self.focus = if len > 0 { Some(len - 1) } else { None },
             Named::Enter | Named::Space => {
-              if let Some(i) = self.focus {
+              if self.state.switcher.open {
+                self.apply(Message::SwitcherConfirm);
+              } else if let Some(i) = self.focus {
                 return self.update(DockAppMessage::Activate(i));
               }
             }
             Named::Escape => {
-              self.focus = None;
-              self.menu = None;
+              if self.state.switcher.open {
+                self.apply(Message::SwitcherCancel);
+              } else {
+                self.focus = None;
+                self.menu = None;
+              }
+            }
+            Named::Tab => {
+              // N-3 app switcher: Tab opens it, further Tabs cycle windows.
+              if self.state.switcher.open {
+                self.apply(Message::SwitcherNext);
+              } else {
+                self.apply(Message::SwitcherOpen);
+              }
             }
             _ => {}
           }
@@ -646,6 +660,9 @@ impl DockApp {
     }
     if let Some((_, items)) = &self.menu {
       h = h.max(items.len() as f32 * 24.0 + 20.0);
+    }
+    if self.state.switcher.open {
+      h = h.max(self.state.switcher.entries.len() as f32 * 26.0 + 28.0);
     }
     h
   }
@@ -857,6 +874,48 @@ impl DockApp {
       let menu_el = owned_context_menu(items, app.clone());
       layers.push(
         container(opaque(menu_el))
+          .width(Length::Fill)
+          .align_x(Alignment::Center)
+          .padding([0, 8])
+          .into(),
+      );
+    }
+
+    // App switcher overlay (N-3).
+    if self.state.switcher.open {
+      let sw = &self.state.switcher;
+      let mut col = column![].spacing(2).padding(6).width(Length::Fixed(320.0));
+      for (i, e) in sw.entries.iter().enumerate() {
+        let label = format!("{} — {}", e.app, e.title);
+        let selected = i == sw.index;
+        let row_el: Element<'_, DockAppMessage> =
+          container(text(label).size(12).color(if selected {
+            Color::WHITE
+          } else {
+            Color::from_rgba(0.85, 0.87, 0.92, 1.0)
+          }))
+          .width(Length::Fill)
+          .padding([4, 8])
+          .style(move |_: &iced::Theme| container::Style {
+            background: if selected {
+              Some(iced::Background::Color(Color::from_rgba(
+                0.35, 0.5, 0.85, 0.6,
+              )))
+            } else {
+              None
+            },
+            border: iced::Border {
+              radius: 6.0.into(),
+              ..Default::default()
+            },
+            ..Default::default()
+          })
+          .into();
+        col = col.push(row_el);
+      }
+      let panel = container(col).style(overlay_panel_style);
+      layers.push(
+        container(opaque(panel))
           .width(Length::Fill)
           .align_x(Alignment::Center)
           .padding([0, 8])
