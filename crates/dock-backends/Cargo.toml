@@ -12,6 +12,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = tru
 x11rb = { version = "0.14", optional = true, features = ["image"] }
 zbus = { version = "6", optional = true }
 futures-util = { version = "0.3", optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
 
 [features]
 default = []
@@ -21,6 +22,7 @@ linux-wayland = [
   "dep:x11rb",
   "dep:zbus",
   "dep:futures-util",
+  "dep:rustix",
 ]
 linux-x11 = ["dep:x11rb", "dep:zbus"]
 macos = []

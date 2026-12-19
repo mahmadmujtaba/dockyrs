@@ -33,6 +33,9 @@ pub mod wayland_toplevel;
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_hotkeys;
 
+#[cfg(feature = "linux-wayland")]
+pub mod wayland_capture;
+
 #[cfg(feature = "macos")]
 pub mod macos;
 

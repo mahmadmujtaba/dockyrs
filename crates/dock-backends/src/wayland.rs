@@ -188,6 +188,13 @@ impl Platform for WaylandBackend {
     max_width: u32,
     max_height: u32,
   ) -> PlatformResult<Option<Thumbnail>> {
+    // Prefer native Wayland capture (wlr-screencopy) when the compositor
+    // supports it; otherwise fall back to XWayland's X11 GetImage.
+    if self.toplevels.is_some() {
+      if let Some(thumb) = crate::wayland_capture::capture_thumbnail(max_width, max_height) {
+        return Ok(Some(thumb));
+      }
+    }
     if let Some(fallback) = &self.x11_fallback {
       return Ok(fallback.thumbnail(id, max_width, max_height));
     }
