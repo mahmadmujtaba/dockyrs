@@ -11,6 +11,9 @@ pub mod mock;
 #[cfg(feature = "linux-wayland")]
 pub mod wayland;
 
+#[cfg(feature = "linux-wayland")]
+pub mod wayland_toplevel;
+
 /// Select the backend for the current OS and enabled features.
 ///
 /// Returns an error when the current OS has no enabled backend, so the binary

@@ -16,7 +16,6 @@ use dock_platform::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
 
 /// A parsed `.desktop` entry.
 #[derive(Debug, Clone)]
@@ -157,38 +156,24 @@ pub fn parse_desktop_file(path: &Path, id: &str) -> Option<DesktopEntry> {
   })
 }
 
-/// Probe whether the session advertises the wlroots foreign-toplevel protocol.
-///
-/// Without a protocol lister we conservatively check the environment: wlroots
-/// compositors set `XDG_CURRENT_DESKTOP` to names like Sway/Hyprland, but this
-/// is only a hint. The real check is performed when connecting to the display.
-fn session_likely_wlroots() -> bool {
-  let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-  let lower = desktop.to_lowercase();
-  ["sway", "hyprland", "river", "wayfire", "labwc", "dwl"]
-    .iter()
-    .any(|w| lower.contains(w))
-}
-
 /// Wayland platform backend.
 pub struct WaylandBackend {
   index: DesktopIndex,
   events: EventChannel,
-  /// Whether window control via wlr-foreign-toplevel is available.
-  window_control: bool,
-  /// Tracked foreign-toplevel handles (only when window_control is true).
-  toplevels: Arc<Mutex<HashMap<WindowId, String>>>,
+  /// Foreign-toplevel client handle; `None` when the compositor does not
+  /// expose `zwlr_foreign_toplevel_manager_v1` (e.g. GNOME, KDE, Cinnamon).
+  toplevels: Option<crate::wayland_toplevel::ToplevelHandle>,
 }
 
 impl WaylandBackend {
   pub fn new() -> PlatformResult<Self> {
     let index = DesktopIndex::load();
-    let window_control = session_likely_wlroots();
+    let events = EventChannel::new();
+    let toplevels = crate::wayland_toplevel::spawn(events.sender());
     Ok(Self {
       index,
-      events: EventChannel::new(),
-      window_control,
-      toplevels: Arc::new(Mutex::new(HashMap::new())),
+      events,
+      toplevels,
     })
   }
 
@@ -204,25 +189,22 @@ impl Platform for WaylandBackend {
   }
 
   fn list_windows(&self) -> PlatformResult<Vec<WindowInfo>> {
-    if !self.window_control {
+    let Some(handle) = &self.toplevels else {
       return Err(PlatformError::Unsupported(
         "window listing needs wlr-foreign-toplevel-management (not available in this session)"
           .to_string(),
       ));
-    }
-    // Protocol client wiring is built on top of `wayland-client`; until the
-    // event loop thread is added, report the tracked toplevels.
-    let toplevels = self.toplevels.lock().unwrap();
+    };
     Ok(
-      toplevels
-        .values()
-        .enumerate()
-        .map(|(i, _title)| WindowInfo {
-          id: (i as WindowId) + 1,
-          app: String::new(),
-          title: String::new(),
-          minimized: false,
-          focused: false,
+      handle
+        .toplevels()
+        .into_iter()
+        .map(|t| WindowInfo {
+          id: t.id,
+          app: t.app_id,
+          title: t.title,
+          minimized: t.minimized,
+          focused: t.activated,
         })
         .collect(),
     )
@@ -234,16 +216,24 @@ impl Platform for WaylandBackend {
     ))
   }
 
-  fn focus_window(&self, _id: WindowId) -> PlatformResult<()> {
-    Err(PlatformError::Unsupported(
-      "focus needs wlr-foreign-toplevel-management".to_string(),
-    ))
+  fn focus_window(&self, id: WindowId) -> PlatformResult<()> {
+    let Some(handle) = &self.toplevels else {
+      return Err(PlatformError::Unsupported(
+        "focus needs wlr-foreign-toplevel-management".to_string(),
+      ));
+    };
+    handle.activate(id);
+    Ok(())
   }
 
-  fn minimize_window(&self, _id: WindowId) -> PlatformResult<()> {
-    Err(PlatformError::Unsupported(
-      "minimize needs wlr-foreign-toplevel-management".to_string(),
-    ))
+  fn minimize_window(&self, id: WindowId) -> PlatformResult<()> {
+    let Some(handle) = &self.toplevels else {
+      return Err(PlatformError::Unsupported(
+        "minimize needs wlr-foreign-toplevel-management".to_string(),
+      ));
+    };
+    handle.set_minimized(id, true);
+    Ok(())
   }
 
   fn launch(&self, app: &AppId) -> PlatformResult<()> {
@@ -274,7 +264,7 @@ impl Platform for WaylandBackend {
 
   fn capabilities(&self) -> Vec<Capability> {
     let mut caps = vec![Capability::Events];
-    if self.window_control {
+    if self.toplevels.is_some() {
       caps.push(Capability::WindowControl);
     }
     caps
@@ -344,5 +334,21 @@ mod tests {
   fn launch_command_strips_field_codes() {
     // Don't actually spawn; verify parsing by checking an invalid program errors.
     assert!(launch_command("").is_err());
+  }
+
+  #[test]
+  fn backend_builds_in_current_session() {
+    // Only meaningful when a Wayland display is available.
+    if std::env::var("WAYLAND_DISPLAY").is_err() {
+      return;
+    }
+    let backend = WaylandBackend::new().expect("backend should construct");
+    let caps = backend.capabilities();
+    assert!(caps.contains(&Capability::Events));
+    // A compositor without the wlr protocol must report Unsupported, not panic.
+    if !caps.contains(&Capability::WindowControl) {
+      let err = backend.list_windows().unwrap_err();
+      assert!(matches!(err, PlatformError::Unsupported(_)));
+    }
   }
 }

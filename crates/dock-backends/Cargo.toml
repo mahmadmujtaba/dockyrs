@@ -7,9 +7,12 @@ license.workspace = true
 [dependencies]
 dock-platform.workspace = true
 
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
+
 [features]
 default = []
-linux-wayland = []
+linux-wayland = ["dep:wayland-client", "dep:wayland-protocols-wlr"]
 linux-x11 = []
 macos = []
 windows = []
