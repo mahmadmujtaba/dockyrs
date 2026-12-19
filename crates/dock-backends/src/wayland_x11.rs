@@ -9,7 +9,9 @@
 //! windows (no native Wayland windows), which is the documented limitation of
 //! this fallback.
 
-use dock_platform::{PlatformError, PlatformResult, WindowId, WindowInfo};
+use dock_platform::{
+  PlatformError, PlatformResult, WindowId, WindowInfo, WorkspaceId, WorkspaceInfo, WorkspaceState,
+};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
@@ -23,6 +25,10 @@ struct Atoms {
   utf8_string: u32,
   net_wm_pid: u32,
   wm_state: u32,
+  number_of_desktops: u32,
+  current_desktop: u32,
+  desktop_names: u32,
+  wm_desktop: u32,
 }
 
 impl Atoms {
@@ -43,6 +49,10 @@ impl Atoms {
       utf8_string: intern("UTF8_STRING")?,
       net_wm_pid: intern("_NET_WM_PID")?,
       wm_state: intern("WM_STATE")?,
+      number_of_desktops: intern("_NET_NUMBER_OF_DESKTOPS")?,
+      current_desktop: intern("_NET_CURRENT_DESKTOP")?,
+      desktop_names: intern("_NET_DESKTOP_NAMES")?,
+      wm_desktop: intern("_NET_WM_DESKTOP")?,
     })
   }
 }
@@ -248,6 +258,118 @@ impl X11Fallback {
       )
       .map_err(backend_err)?;
     self.conn.flush().map_err(backend_err)
+  }
+
+  /// Read an EWMH cardinal property (a single u32) on the root window.
+  fn root_cardinal(&self, atom: u32) -> Option<u32> {
+    self
+      .conn
+      .get_property(false, self.root, atom, AtomEnum::CARDINAL, 0, 1)
+      .ok()?
+      .reply()
+      .ok()?
+      .value32()?
+      .next()
+  }
+
+  /// Number of virtual desktops advertised by the WM.
+  pub fn desktop_count(&self) -> u32 {
+    self
+      .root_cardinal(self.atoms.number_of_desktops)
+      .unwrap_or(0)
+  }
+
+  /// Index of the current desktop.
+  pub fn current_desktop(&self) -> u32 {
+    self.root_cardinal(self.atoms.current_desktop).unwrap_or(0)
+  }
+
+  /// Names of the desktops from `_NET_DESKTOP_NAMES` (null-separated UTF-8).
+  fn desktop_names(&self, count: u32) -> Vec<String> {
+    let reply = self.conn.get_property(
+      false,
+      self.root,
+      self.atoms.desktop_names,
+      self.atoms.utf8_string,
+      0,
+      1024,
+    );
+    let raw = reply
+      .ok()
+      .and_then(|c| c.reply().ok())
+      .map(|r| r.value)
+      .unwrap_or_default();
+    let mut names: Vec<String> = raw
+      .split(|b| *b == 0)
+      .filter(|s| !s.is_empty())
+      .map(|s| String::from_utf8_lossy(s).to_string())
+      .collect();
+    // Pad/truncate to the desktop count, naming missing ones by index.
+    names.truncate(count as usize);
+    while (names.len() as u32) < count {
+      names.push(format!("{}", names.len() + 1));
+    }
+    names
+  }
+
+  /// Workspace state: current desktop and all desktops with names.
+  pub fn workspaces(&self) -> WorkspaceState {
+    let count = self.desktop_count();
+    let current = self.current_desktop() as WorkspaceId;
+    let names = self.desktop_names(count);
+    WorkspaceState {
+      current,
+      all: names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| WorkspaceInfo {
+          id: i as WorkspaceId,
+          name,
+        })
+        .collect(),
+    }
+  }
+
+  /// Switch the current desktop by sending `_NET_CURRENT_DESKTOP` to root.
+  pub fn switch_desktop(&self, id: WorkspaceId) -> PlatformResult<()> {
+    if id as u32 >= self.desktop_count() {
+      return Err(PlatformError::Backend(format!("desktop {id} out of range")));
+    }
+    self
+      .conn
+      .send_event(
+        false,
+        self.root,
+        x11rb::protocol::xproto::EventMask::SUBSTRUCTURE_REDIRECT
+          | x11rb::protocol::xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+        x11rb::protocol::xproto::ClientMessageEvent::new(
+          32,
+          self.root,
+          self.atoms.current_desktop,
+          [id as u32, 0, 0, 0, 0],
+        ),
+      )
+      .map_err(backend_err)?;
+    self.conn.flush().map_err(backend_err)
+  }
+
+  /// Desktop index of a window from `_NET_WM_DESKTOP`.
+  pub fn window_desktop(&self, id: WindowId) -> Option<u32> {
+    self
+      .conn
+      .get_property(
+        false,
+        id as Window,
+        self.atoms.wm_desktop,
+        AtomEnum::CARDINAL,
+        0,
+        1,
+      )
+      .ok()?
+      .reply()
+      .ok()?
+      .value32()?
+      .next()
   }
 }
 

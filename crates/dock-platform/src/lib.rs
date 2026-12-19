@@ -171,6 +171,14 @@ pub trait Platform: Send + Sync {
   fn focus_window(&self, id: WindowId) -> PlatformResult<()>;
   fn minimize_window(&self, id: WindowId) -> PlatformResult<()>;
 
+  // Workspace actions
+  fn switch_workspace(&self, id: WorkspaceId) -> PlatformResult<()> {
+    let _ = id;
+    Err(PlatformError::Unsupported(
+      "workspace switching is not supported on this session".to_string(),
+    ))
+  }
+
   // App actions
   fn launch(&self, app: &AppId) -> PlatformResult<()>;
   fn quit_app(&self, app: &AppId) -> PlatformResult<()>;

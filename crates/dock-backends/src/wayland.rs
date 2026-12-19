@@ -222,8 +222,22 @@ impl Platform for WaylandBackend {
   }
 
   fn workspaces(&self) -> PlatformResult<WorkspaceState> {
+    if let Some(fallback) = &self.x11_fallback {
+      return Ok(fallback.workspaces());
+    }
+    // The wlroots foreign-toplevel protocol does not expose workspaces; they
+    // need a compositor-specific channel (e.g. Sway/Hyprland IPC).
     Err(PlatformError::Unsupported(
       "workspaces are not exposed over the wlroots foreign-toplevel protocol".to_string(),
+    ))
+  }
+
+  fn switch_workspace(&self, id: WorkspaceId) -> PlatformResult<()> {
+    if let Some(fallback) = &self.x11_fallback {
+      return fallback.switch_desktop(id);
+    }
+    Err(PlatformError::Unsupported(
+      "workspace switching is not supported on this session".to_string(),
     ))
   }
 
@@ -283,6 +297,9 @@ impl Platform for WaylandBackend {
     let mut caps = vec![Capability::Events];
     if self.toplevels.is_some() || self.x11_fallback.is_some() {
       caps.push(Capability::WindowControl);
+    }
+    if self.x11_fallback.is_some() {
+      caps.push(Capability::Workspaces);
     }
     caps
   }
@@ -370,6 +387,12 @@ mod tests {
     } else {
       // Listing must not error when window control is advertised.
       assert!(backend.list_windows().is_ok());
+    }
+    // Workspaces come from the EWMH fallback when it is connected.
+    if caps.contains(&Capability::Workspaces) {
+      let ws = backend.workspaces().expect("workspaces should load");
+      assert!(!ws.all.is_empty());
+      assert!(ws.current < ws.all.len() as u64);
     }
   }
 }
