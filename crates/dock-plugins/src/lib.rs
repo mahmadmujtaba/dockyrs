@@ -6,6 +6,12 @@
 
 use std::collections::HashSet;
 
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
+#[cfg(feature = "wasm")]
+pub use wasm::{PluginError, PluginHost};
+
 /// A capability a plugin may be granted. Plugins get only what they declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Capability {

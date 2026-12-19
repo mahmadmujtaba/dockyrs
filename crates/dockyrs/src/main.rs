@@ -51,6 +51,12 @@ fn main() {
     return;
   }
 
+  // E-3: machine-readable state for scripting (`--json`).
+  if args.iter().any(|a| a == "--json") {
+    print_json_state(&state);
+    return;
+  }
+
   if let Some(pos) = args.iter().position(|a| a == "--launcher") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
     print_launcher(&state, query);
@@ -723,6 +729,55 @@ fn acquire_single_instance(
       None
     }
   }
+}
+
+/// Emit a machine-readable JSON snapshot of the dock state (E-3 scripting API).
+fn print_json_state(state: &AppState) {
+  use serde_json::json;
+  let apps: Vec<_> = state
+    .apps
+    .iter()
+    .map(|a| json!({"id": a.id, "name": a.name}))
+    .collect();
+  let windows: Vec<_> = state
+    .windows
+    .iter()
+    .map(|w| {
+      json!({
+        "id": w.id,
+        "app": w.app,
+        "title": w.title,
+        "minimized": w.minimized,
+        "focused": w.focused
+      })
+    })
+    .collect();
+  let workspaces: Vec<_> = state
+    .workspaces
+    .iter()
+    .map(|w| json!({"id": w.id, "name": w.name, "current": w.id == state.current_workspace}))
+    .collect();
+  let badges: serde_json::Map<String, serde_json::Value> = state
+    .badges
+    .iter()
+    .map(|(k, v)| (k.clone(), json!(v)))
+    .collect();
+
+  let snapshot = json!({
+    "pinned": state.pinned,
+    "apps": apps,
+    "windows": windows,
+    "workspaces": workspaces,
+    "current_workspace": state.current_workspace,
+    "badges": badges,
+    "position": state.config.dock.position,
+    "auto_hide": state.config.dock.auto_hide,
+    "theme": state.config.appearance.theme,
+  });
+  println!(
+    "{}",
+    serde_json::to_string_pretty(&snapshot).unwrap_or_default()
+  );
 }
 
 /// Print resource usage and a frame-rate trace (R-1, R-2).

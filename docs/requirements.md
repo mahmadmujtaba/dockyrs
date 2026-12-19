@@ -78,9 +78,9 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| E-1 | Plugins / docklets | Users can install a WASM plugin from config/directory; the plugin loads, runs sandboxed, and can be enabled/disabled without restart. |
-| E-2 | Config file | Config is a human-editable TOML file; invalid config produces a clear error and falls back to safe defaults instead of crashing; valid changes hot-reload. |
-| E-3 | CLI & scripting API | A CLI exposes dock control (e.g. launch, list state) and a documented scripting API is available; documented with examples. |
+| E-1 | Plugins / docklets | Users can install a WASM plugin from config/directory; the plugin loads, runs sandboxed, and can be enabled/disabled without restart. **[x] wasmi WASM host: load `.wasm`/directory, capability-gated host API, fuel limit (traps spinning plugins), enable/disable without restart; tests.** |
+| E-2 | Config file | Config is a human-editable TOML file; invalid config produces a clear error and falls back to safe defaults instead of crashing; valid changes hot-reload. **[x] TOML config; invalid → clear error + safe defaults; `ConfigWatcher` (mtime) hot-reloads valid edits and ignores invalid ones; tests.** |
+| E-3 | CLI & scripting API | A CLI exposes dock control (e.g. launch, list state) and a documented scripting API is available; documented with examples. **[x] full CLI (launch, pin, windows, workspaces, theme, tray, widgets, stats, …) + `--json` machine-readable state snapshot; documented in `docs/cli.md` with examples.** |
 
 ## 8. Polish & Accessibility
 

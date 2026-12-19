@@ -43,6 +43,48 @@ pub fn save_config(path: &Path, config: &Config) -> Result<(), ConfigError> {
   config.save(path)
 }
 
+/// Watches the config file's modification time to detect edits (E-2 hot-reload).
+///
+/// Call `poll()` periodically; it returns `Some(config)` when the file changed
+/// and is valid (producing a reload), or `None` when nothing changed / invalid.
+#[derive(Debug)]
+pub struct ConfigWatcher {
+  path: PathBuf,
+  last_mtime: Option<std::time::SystemTime>,
+}
+
+impl ConfigWatcher {
+  pub fn new(path: &Path) -> Self {
+    let last_mtime = file_mtime(path);
+    Self {
+      path: path.to_path_buf(),
+      last_mtime,
+    }
+  }
+
+  /// Check for a change; returns the new config when the file changed and is
+  /// valid. An invalid edit is ignored (the previous valid config stays).
+  pub fn poll(&mut self) -> Option<Config> {
+    let mtime = file_mtime(&self.path);
+    if mtime == self.last_mtime {
+      return None;
+    }
+    self.last_mtime = mtime;
+    // Only reload on a valid edit; invalid edits are logged and ignored.
+    match Config::load(&self.path) {
+      Ok(config) => Some(config),
+      Err(e) => {
+        tracing::warn!(error = %e, "config hot-reload ignored (invalid)");
+        None
+      }
+    }
+  }
+}
+
+fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+  std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -75,6 +117,32 @@ mod tests {
       loaded.dock.pinned_apps,
       vec!["a".to_string(), "b".to_string()]
     );
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn config_watcher_detects_valid_edit_and_ignores_invalid() {
+    let dir = std::env::temp_dir().join(format!("dockyrs-watch-{}", std::process::id()));
+    let path = dir.join("config.toml");
+    let mut cfg = Config::default();
+    cfg.dock.position = "top".into();
+    save_config(&path, &cfg).unwrap();
+
+    let mut watcher = ConfigWatcher::new(&path);
+    // No change yet.
+    assert!(watcher.poll().is_none());
+
+    // A valid edit is picked up (hot-reload).
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    cfg.dock.position = "left".into();
+    save_config(&path, &cfg).unwrap();
+    let reloaded = watcher.poll().expect("valid edit should reload");
+    assert_eq!(reloaded.dock.position, "left");
+
+    // An invalid edit is ignored (no config, previous stays).
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&path, "not valid toml = = =").unwrap();
+    assert!(watcher.poll().is_none());
     std::fs::remove_dir_all(&dir).ok();
   }
 

@@ -5,3 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+wasmi = { version = "2", optional = true }
+
+[features]
+default = []
+wasm = ["dep:wasmi"]
