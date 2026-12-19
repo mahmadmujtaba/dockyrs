@@ -14,6 +14,9 @@ pub mod wayland;
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_toplevel;
 
+#[cfg(feature = "linux-wayland")]
+pub mod wayland_x11;
+
 /// Select the backend for the current OS and enabled features.
 ///
 /// Returns an error when the current OS has no enabled backend, so the binary

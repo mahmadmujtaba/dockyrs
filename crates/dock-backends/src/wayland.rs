@@ -163,6 +163,8 @@ pub struct WaylandBackend {
   /// Foreign-toplevel client handle; `None` when the compositor does not
   /// expose `zwlr_foreign_toplevel_manager_v1` (e.g. GNOME, KDE, Cinnamon).
   toplevels: Option<crate::wayland_toplevel::ToplevelHandle>,
+  /// EWMH fallback over XWayland, used when `toplevels` is unavailable.
+  x11_fallback: Option<crate::wayland_x11::X11Fallback>,
 }
 
 impl WaylandBackend {
@@ -170,10 +172,17 @@ impl WaylandBackend {
     let index = DesktopIndex::load();
     let events = EventChannel::new();
     let toplevels = crate::wayland_toplevel::spawn(events.sender());
+    // Only probe XWayland when the native protocol is missing.
+    let x11_fallback = if toplevels.is_none() {
+      crate::wayland_x11::X11Fallback::connect()
+    } else {
+      None
+    };
     Ok(Self {
       index,
       events,
       toplevels,
+      x11_fallback,
     })
   }
 
@@ -189,25 +198,27 @@ impl Platform for WaylandBackend {
   }
 
   fn list_windows(&self) -> PlatformResult<Vec<WindowInfo>> {
-    let Some(handle) = &self.toplevels else {
-      return Err(PlatformError::Unsupported(
-        "window listing needs wlr-foreign-toplevel-management (not available in this session)"
-          .to_string(),
-      ));
-    };
-    Ok(
-      handle
-        .toplevels()
-        .into_iter()
-        .map(|t| WindowInfo {
-          id: t.id,
-          app: t.app_id,
-          title: t.title,
-          minimized: t.minimized,
-          focused: t.activated,
-        })
-        .collect(),
-    )
+    if let Some(handle) = &self.toplevels {
+      return Ok(
+        handle
+          .toplevels()
+          .into_iter()
+          .map(|t| WindowInfo {
+            id: t.id,
+            app: t.app_id,
+            title: t.title,
+            minimized: t.minimized,
+            focused: t.activated,
+          })
+          .collect(),
+      );
+    }
+    if let Some(fallback) = &self.x11_fallback {
+      return Ok(fallback.windows());
+    }
+    Err(PlatformError::Unsupported(
+      "window listing needs wlr-foreign-toplevel-management or EWMH over XWayland".to_string(),
+    ))
   }
 
   fn workspaces(&self) -> PlatformResult<WorkspaceState> {
@@ -217,23 +228,29 @@ impl Platform for WaylandBackend {
   }
 
   fn focus_window(&self, id: WindowId) -> PlatformResult<()> {
-    let Some(handle) = &self.toplevels else {
-      return Err(PlatformError::Unsupported(
-        "focus needs wlr-foreign-toplevel-management".to_string(),
-      ));
-    };
-    handle.activate(id);
-    Ok(())
+    if let Some(handle) = &self.toplevels {
+      handle.activate(id);
+      return Ok(());
+    }
+    if let Some(fallback) = &self.x11_fallback {
+      return fallback.focus(id);
+    }
+    Err(PlatformError::Unsupported(
+      "focus needs wlr-foreign-toplevel-management or EWMH over XWayland".to_string(),
+    ))
   }
 
   fn minimize_window(&self, id: WindowId) -> PlatformResult<()> {
-    let Some(handle) = &self.toplevels else {
-      return Err(PlatformError::Unsupported(
-        "minimize needs wlr-foreign-toplevel-management".to_string(),
-      ));
-    };
-    handle.set_minimized(id, true);
-    Ok(())
+    if let Some(handle) = &self.toplevels {
+      handle.set_minimized(id, true);
+      return Ok(());
+    }
+    if let Some(fallback) = &self.x11_fallback {
+      return fallback.minimize(id);
+    }
+    Err(PlatformError::Unsupported(
+      "minimize needs wlr-foreign-toplevel-management or EWMH over XWayland".to_string(),
+    ))
   }
 
   fn launch(&self, app: &AppId) -> PlatformResult<()> {
@@ -264,7 +281,7 @@ impl Platform for WaylandBackend {
 
   fn capabilities(&self) -> Vec<Capability> {
     let mut caps = vec![Capability::Events];
-    if self.toplevels.is_some() {
+    if self.toplevels.is_some() || self.x11_fallback.is_some() {
       caps.push(Capability::WindowControl);
     }
     caps
@@ -345,10 +362,14 @@ mod tests {
     let backend = WaylandBackend::new().expect("backend should construct");
     let caps = backend.capabilities();
     assert!(caps.contains(&Capability::Events));
-    // A compositor without the wlr protocol must report Unsupported, not panic.
+    // A compositor without the wlr protocol must report Unsupported, not panic
+    // — unless the EWMH/XWayland fallback is available.
     if !caps.contains(&Capability::WindowControl) {
       let err = backend.list_windows().unwrap_err();
       assert!(matches!(err, PlatformError::Unsupported(_)));
+    } else {
+      // Listing must not error when window control is advertised.
+      assert!(backend.list_windows().is_ok());
     }
   }
 }
