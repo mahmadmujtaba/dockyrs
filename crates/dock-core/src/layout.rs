@@ -31,9 +31,147 @@ impl Edge {
   }
 }
 
+/// The four screen corners a dock can be anchored in (C-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+  BottomLeft,
+  BottomRight,
+  TopLeft,
+  TopRight,
+}
+
+impl Corner {
+  pub fn parse(s: &str) -> Option<Self> {
+    match s {
+      "bottom-left" | "bottom_left" => Some(Corner::BottomLeft),
+      "bottom-right" | "bottom_right" => Some(Corner::BottomRight),
+      "top-left" | "top_left" => Some(Corner::TopLeft),
+      "top-right" | "top_right" => Some(Corner::TopRight),
+      _ => None,
+    }
+  }
+
+  pub fn as_str(&self) -> &'static str {
+    match self {
+      Corner::BottomLeft => "bottom-left",
+      Corner::BottomRight => "bottom-right",
+      Corner::TopLeft => "top-left",
+      Corner::TopRight => "top-right",
+    }
+  }
+}
+
+/// A dock position: along a full screen edge, or anchored in a corner (C-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+  Edge(Edge),
+  Corner(Corner),
+}
+
+impl Position {
+  /// Parse a position string, accepting edges (`bottom`), corners
+  /// (`bottom-left`), and the `corner:`/`edge:` prefixes.
+  pub fn parse(s: &str) -> Option<Self> {
+    let s = s.trim();
+    if let Some(rest) = s.strip_prefix("corner:") {
+      return Corner::parse(rest).map(Position::Corner);
+    }
+    if let Some(rest) = s.strip_prefix("edge:") {
+      return Edge::parse(rest).map(Position::Edge);
+    }
+    if let Some(edge) = Edge::parse(s) {
+      return Some(Position::Edge(edge));
+    }
+    Corner::parse(s).map(Position::Corner)
+  }
+
+  /// The edge this position sits on (corners map to their horizontal or
+  /// vertical edge; for pointer-edge purposes a corner reports its nearest
+  /// edge via `edge()`).
+  pub fn edge(&self) -> Edge {
+    match self {
+      Position::Edge(e) => *e,
+      Position::Corner(Corner::BottomLeft | Corner::BottomRight) => Edge::Bottom,
+      Position::Corner(Corner::TopLeft | Corner::TopRight) => Edge::Top,
+    }
+  }
+}
+
 /// Resolve the configured edge, falling back to bottom for unknown values.
 pub fn edge_from_config(config: &Config) -> Edge {
   Edge::parse(&config.dock.position).unwrap_or(Edge::Bottom)
+}
+
+/// Resolve the configured position (edge or corner), falling back to bottom.
+pub fn position_from_config(config: &Config) -> Position {
+  Position::parse(&config.dock.position).unwrap_or(Position::Edge(Edge::Bottom))
+}
+
+/// The dock's rectangle on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+  pub x: f64,
+  pub y: f64,
+  pub width: f64,
+  pub height: f64,
+}
+
+/// Compute the dock's rectangle for a position on a screen with the given
+/// dock span (length along the edge) and thickness.
+///
+/// Returns the rect in screen coordinates (origin top-left).
+pub fn dock_rect(position: Position, screen: Screen, dock_span: f64, dock_thickness: f64) -> Rect {
+  let (w, h) = (screen.width as f64, screen.height as f64);
+  match position {
+    Position::Edge(Edge::Bottom) => Rect {
+      x: (w - dock_span) / 2.0,
+      y: h - dock_thickness,
+      width: dock_span,
+      height: dock_thickness,
+    },
+    Position::Edge(Edge::Top) => Rect {
+      x: (w - dock_span) / 2.0,
+      y: 0.0,
+      width: dock_span,
+      height: dock_thickness,
+    },
+    Position::Edge(Edge::Left) => Rect {
+      x: 0.0,
+      y: (h - dock_span) / 2.0,
+      width: dock_thickness,
+      height: dock_span,
+    },
+    Position::Edge(Edge::Right) => Rect {
+      x: w - dock_thickness,
+      y: (h - dock_span) / 2.0,
+      width: dock_thickness,
+      height: dock_span,
+    },
+    Position::Corner(Corner::BottomLeft) => Rect {
+      x: 0.0,
+      y: h - dock_thickness,
+      width: dock_span,
+      height: dock_thickness,
+    },
+    Position::Corner(Corner::BottomRight) => Rect {
+      x: w - dock_span,
+      y: h - dock_thickness,
+      width: dock_span,
+      height: dock_thickness,
+    },
+    Position::Corner(Corner::TopLeft) => Rect {
+      x: 0.0,
+      y: 0.0,
+      width: dock_span,
+      height: dock_thickness,
+    },
+    Position::Corner(Corner::TopRight) => Rect {
+      x: w - dock_span,
+      y: 0.0,
+      width: dock_span,
+      height: dock_thickness,
+    },
+  }
 }
 
 /// Screen dimensions in physical pixels.
@@ -189,6 +327,54 @@ mod tests {
     assert_eq!(Edge::parse("left"), Some(Edge::Left));
     assert_eq!(Edge::parse("nope"), None);
     assert_eq!(Edge::Left.as_str(), "left");
+  }
+
+  #[test]
+  fn parses_positions_including_corners() {
+    assert_eq!(
+      Position::parse("bottom"),
+      Some(Position::Edge(Edge::Bottom))
+    );
+    assert_eq!(
+      Position::parse("top-right"),
+      Some(Position::Corner(Corner::TopRight))
+    );
+    assert_eq!(
+      Position::parse("corner:bottom-left"),
+      Some(Position::Corner(Corner::BottomLeft))
+    );
+    assert_eq!(Position::parse("middle"), None);
+  }
+
+  #[test]
+  fn dock_rect_places_on_edges_and_corners() {
+    let screen = Screen {
+      width: 1920,
+      height: 1080,
+    };
+    let span = 400.0;
+    let thick = 60.0;
+
+    // Bottom edge: centered horizontally, at the bottom.
+    let r = dock_rect(Position::Edge(Edge::Bottom), screen, span, thick);
+    assert_eq!(r.x, (1920.0 - 400.0) / 2.0);
+    assert_eq!(r.y, 1080.0 - 60.0);
+    assert_eq!((r.width, r.height), (400.0, 60.0));
+
+    // Right edge: centered vertically, flush right.
+    let r = dock_rect(Position::Edge(Edge::Right), screen, span, thick);
+    assert_eq!(r.x, 1920.0 - 60.0);
+    assert_eq!(r.y, (1080.0 - 400.0) / 2.0);
+
+    // Top-right corner.
+    let r = dock_rect(Position::Corner(Corner::TopRight), screen, span, thick);
+    assert_eq!(r.x, 1920.0 - 400.0);
+    assert_eq!(r.y, 0.0);
+
+    // Bottom-left corner.
+    let r = dock_rect(Position::Corner(Corner::BottomLeft), screen, span, thick);
+    assert_eq!(r.x, 0.0);
+    assert_eq!(r.y, 1080.0 - 60.0);
   }
 
   #[test]

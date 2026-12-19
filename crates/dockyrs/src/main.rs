@@ -107,6 +107,45 @@ fn main() {
     return;
   }
 
+  if let Some(pos) = args.iter().position(|a| a == "--position") {
+    let Some(edge) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --position <bottom|top|left|right|corner>");
+      std::process::exit(2);
+    };
+    if dock_core::layout::Position::parse(edge).is_none() {
+      eprintln!("invalid position {edge:?}; use bottom|top|left|right|bottom-left|bottom-right|top-left|top-right");
+      std::process::exit(2);
+    }
+    state.config.dock.position = edge.clone();
+    if let Err(e) = storage::save_config(&config_path, &state.config) {
+      eprintln!("failed to save config: {e}");
+      std::process::exit(1);
+    }
+    println!("position = {}", state.config.dock.position);
+    return;
+  }
+
+  if let Some(pos) = args.iter().position(|a| a == "--display-position") {
+    let (Some(display), Some(edge)) = (args.get(pos + 1), args.get(pos + 2)) else {
+      eprintln!("usage: dockyrs --display-position <display> <position>");
+      std::process::exit(2);
+    };
+    if dock_core::layout::Position::parse(edge).is_none() {
+      eprintln!("invalid position {edge:?}");
+      std::process::exit(2);
+    }
+    state.config.set_position_for_display(display, edge);
+    if let Err(e) = storage::save_config(&config_path, &state.config) {
+      eprintln!("failed to save config: {e}");
+      std::process::exit(1);
+    }
+    println!(
+      "{display} position = {}",
+      state.config.position_for_display(display)
+    );
+    return;
+  }
+
   if let Some(pos) = args.iter().position(|a| a == "--auto-hide") {
     let setting = args.get(pos + 1).map(String::as_str).unwrap_or("on");
     let enabled = match setting {

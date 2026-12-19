@@ -10,6 +10,16 @@ use std::path::Path;
 pub struct Config {
   pub dock: DockConfig,
   pub appearance: AppearanceConfig,
+  /// Per-display overrides keyed by monitor name/identifier (C-5).
+  pub displays: std::collections::HashMap<String, DisplayConfig>,
+}
+
+/// Per-display settings; `None` fields fall back to the global `dock` config.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayConfig {
+  /// Position on this display (edge or corner). Overrides `dock.position`.
+  pub position: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +66,25 @@ impl Default for AppearanceConfig {
 }
 
 impl Config {
+  /// The effective position string for a display: the per-display override if
+  /// set, otherwise the global `dock.position` (C-5).
+  pub fn position_for_display(&self, display: &str) -> &str {
+    self
+      .displays
+      .get(display)
+      .and_then(|d| d.position.as_deref())
+      .unwrap_or(&self.dock.position)
+  }
+
+  /// Set the position for a specific display, persisting it into the config.
+  pub fn set_position_for_display(&mut self, display: &str, position: &str) {
+    self
+      .displays
+      .entry(display.to_string())
+      .or_default()
+      .position = Some(position.to_string());
+  }
+
   /// Load from a TOML file. Invalid files return an error and the caller
   /// falls back to defaults (E-2).
   pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -104,6 +133,22 @@ mod tests {
     let parsed: Config = toml::from_str(&text).unwrap();
     assert_eq!(parsed.dock.position, cfg.dock.position);
     assert_eq!(parsed.appearance.icon_size, cfg.appearance.icon_size);
+  }
+
+  #[test]
+  fn per_display_position_overrides_global() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.position_for_display("HDMI-1"), "bottom");
+
+    cfg.set_position_for_display("HDMI-1", "top-right");
+    assert_eq!(cfg.position_for_display("HDMI-1"), "top-right");
+    // Other displays still use the global default.
+    assert_eq!(cfg.position_for_display("DP-1"), "bottom");
+
+    // Round-trips through TOML.
+    let text = toml::to_string_pretty(&cfg).unwrap();
+    let parsed: Config = toml::from_str(&text).unwrap();
+    assert_eq!(parsed.position_for_display("HDMI-1"), "top-right");
   }
 
   #[test]
