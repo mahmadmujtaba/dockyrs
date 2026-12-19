@@ -3,8 +3,17 @@
 use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo};
 use std::collections::HashMap;
 
+use crate::command::Command;
 use crate::config::Config;
 use crate::message::Message;
+
+/// The outcome of the most recent launch request (C-1: must be < 500ms).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchResult {
+  pub app: String,
+  pub ok: bool,
+  pub elapsed_ms: u64,
+}
 
 /// A single item in the dock.
 #[derive(Debug, Clone)]
@@ -26,6 +35,10 @@ pub struct AppState {
   pub current_workspace: u64,
   /// Badge counts by app id.
   pub badges: HashMap<String, u32>,
+  /// Apps currently being launched (launch in flight).
+  pub launching: Vec<String>,
+  /// Result of the most recent launch, if any.
+  pub last_launch: Option<LaunchResult>,
 }
 
 impl AppState {
@@ -40,6 +53,8 @@ impl AppState {
       workspaces: Vec::new(),
       current_workspace: 0,
       badges: HashMap::new(),
+      launching: Vec::new(),
+      last_launch: None,
     }
   }
 
@@ -80,9 +95,10 @@ impl AppState {
     items
   }
 
-  /// Handle a message, mutating state. Returns platform commands to execute
-  /// is out of scope for the trait-free core; the caller maps messages.
-  pub fn update(&mut self, msg: Message) {
+  /// Handle a message, mutating state and returning the platform commands to
+  /// execute as a result (modeled after iced's update loop).
+  pub fn update(&mut self, msg: Message) -> Vec<Command> {
+    let mut commands = Vec::new();
     match msg {
       Message::SetApps(apps) => self.apps = apps,
       Message::SetWindows(windows) => self.windows = windows,
@@ -92,6 +108,28 @@ impl AppState {
         }
       }
       Message::UnpinApp(id) => self.pinned.retain(|p| p != &id),
+      Message::LaunchApp(id) => {
+        if !self.launching.contains(&id) {
+          self.launching.push(id.clone());
+        }
+        commands.push(Command::Launch(id));
+      }
+      Message::LaunchFinished {
+        app,
+        ok,
+        elapsed_ms,
+      } => {
+        self.launching.retain(|a| a != &app);
+        self.last_launch = Some(LaunchResult {
+          app,
+          ok,
+          elapsed_ms,
+        });
+      }
+      Message::QuitApp(id) => commands.push(Command::QuitApp(id)),
+      Message::FocusWindow(id) => commands.push(Command::FocusWindow(id)),
+      Message::MinimizeWindow(id) => commands.push(Command::MinimizeWindow(id)),
+      Message::SwitchWorkspace(id) => commands.push(Command::SwitchWorkspace(id)),
       Message::SetWorkspaces { current, all } => {
         self.current_workspace = current;
         self.workspaces = all;
@@ -109,6 +147,7 @@ impl AppState {
       }
       Message::WindowEvent(event) => self.apply_window_event(event),
     }
+    commands
   }
 
   fn apply_window_event(&mut self, event: WindowEvent) {
@@ -150,6 +189,49 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn launch_emits_command_and_tracks_result() {
+    let mut state = AppState::new(Config::default());
+    let cmds = state.update(Message::LaunchApp("terminal".into()));
+    assert_eq!(cmds, vec![Command::Launch("terminal".into())]);
+    assert!(state.launching.contains(&"terminal".to_string()));
+
+    // Launching the same app twice while in flight doesn't duplicate the marker.
+    state.update(Message::LaunchApp("terminal".into()));
+    assert_eq!(state.launching.len(), 1);
+
+    state.update(Message::LaunchFinished {
+      app: "terminal".into(),
+      ok: true,
+      elapsed_ms: 120,
+    });
+    assert!(state.launching.is_empty());
+    let last = state.last_launch.as_ref().unwrap();
+    assert!(last.ok);
+    assert_eq!(last.elapsed_ms, 120);
+  }
+
+  #[test]
+  fn window_and_workspace_messages_emit_commands() {
+    let mut state = AppState::new(Config::default());
+    assert_eq!(
+      state.update(Message::FocusWindow(7)),
+      vec![Command::FocusWindow(7)]
+    );
+    assert_eq!(
+      state.update(Message::MinimizeWindow(7)),
+      vec![Command::MinimizeWindow(7)]
+    );
+    assert_eq!(
+      state.update(Message::SwitchWorkspace(2)),
+      vec![Command::SwitchWorkspace(2)]
+    );
+    assert_eq!(
+      state.update(Message::QuitApp("x".into())),
+      vec![Command::QuitApp("x".into())]
+    );
   }
 
   #[test]

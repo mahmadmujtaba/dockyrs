@@ -28,6 +28,36 @@ pub fn build_entries(state: &AppState) -> Vec<DockEntryView> {
     .collect()
 }
 
+/// An entry in the app launcher (C-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LauncherEntryView {
+  pub id: String,
+  pub name: String,
+  pub icon: Option<String>,
+}
+
+/// Filter the installed apps for the launcher by a case-insensitive query,
+/// matching on app name or id, sorted by name.
+pub fn launcher_entries(state: &AppState, query: &str) -> Vec<LauncherEntryView> {
+  let needle = query.trim().to_lowercase();
+  let mut entries: Vec<LauncherEntryView> = state
+    .apps
+    .iter()
+    .filter(|app| {
+      needle.is_empty()
+        || app.name.to_lowercase().contains(&needle)
+        || app.id.to_lowercase().contains(&needle)
+    })
+    .map(|app| LauncherEntryView {
+      id: app.id.clone(),
+      name: app.name.clone(),
+      icon: app.icon.clone(),
+    })
+    .collect();
+  entries.sort_by_key(|e| e.name.to_lowercase());
+  entries
+}
+
 fn entry_from_item(state: &AppState, item: DockItem) -> DockEntryView {
   let badge = state.badges.get(&item.app.id).copied().unwrap_or(0);
   DockEntryView {
@@ -72,5 +102,35 @@ mod tests {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].window_count, 1);
     assert_eq!(entries[0].badge, 3);
+  }
+
+  #[test]
+  fn launcher_filters_by_name_and_id() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetApps(vec![
+      AppInfo {
+        id: "org.mozilla.firefox".into(),
+        name: "Firefox".into(),
+        icon: None,
+      },
+      AppInfo {
+        id: "org.gnome.terminal".into(),
+        name: "Terminal".into(),
+        icon: None,
+      },
+      AppInfo {
+        id: "com.example.term2".into(),
+        name: "Term2".into(),
+        icon: None,
+      },
+    ]));
+
+    assert_eq!(launcher_entries(&state, "").len(), 3);
+    let firefox = launcher_entries(&state, "FIRE");
+    assert_eq!(firefox.len(), 1);
+    assert_eq!(firefox[0].id, "org.mozilla.firefox");
+    // Matches by id too.
+    let term = launcher_entries(&state, "terminal");
+    assert_eq!(term.len(), 1);
   }
 }

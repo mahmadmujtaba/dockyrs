@@ -16,6 +16,22 @@ pub enum Message {
   PinApp(String),
   /// Unpin an app from the dock.
   UnpinApp(String),
+  /// Request to launch an app (C-1). Emits `Command::Launch`.
+  LaunchApp(String),
+  /// The shell reports the outcome of a launch request.
+  LaunchFinished {
+    app: String,
+    ok: bool,
+    elapsed_ms: u64,
+  },
+  /// Request to quit an app. Emits `Command::QuitApp`.
+  QuitApp(String),
+  /// Request to focus a window. Emits `Command::FocusWindow`.
+  FocusWindow(u64),
+  /// Request to minimize a window. Emits `Command::MinimizeWindow`.
+  MinimizeWindow(u64),
+  /// Request to switch workspace. Emits `Command::SwitchWorkspace`.
+  SwitchWorkspace(u64),
   /// Update an app's notification badge (0 clears it).
   SetBadge { app: String, count: u32 },
   /// Configuration reloaded from disk.

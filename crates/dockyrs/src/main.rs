@@ -1,14 +1,15 @@
 //! dockyrs binary entrypoint: wiring, startup, and initial state loading.
 
+use dock_core::command::Command;
 use dock_core::config::Config;
 use dock_core::message::Message;
 use dock_core::state::AppState;
 use dock_platform::{Capability, Platform};
+use std::time::Instant;
 
 fn main() {
   init_logging();
-
-  let inspect = std::env::args().any(|a| a == "--inspect");
+  let args: Vec<String> = std::env::args().collect();
 
   // TODO(E-2): resolve OS config paths and load the user config.
   let config = Config::default();
@@ -19,15 +20,117 @@ fn main() {
   let backend = select_backend();
   tracing::info!(capabilities = ?backend.capabilities(), "backend ready");
 
-  if inspect {
+  if args.iter().any(|a| a == "--inspect") {
     inspect_backend(backend.as_ref());
     return;
   }
 
   load_initial_state(backend.as_ref(), &mut state);
   tracing::info!(apps = state.apps.len(), "discovered apps");
+
+  if let Some(pos) = args.iter().position(|a| a == "--launcher") {
+    let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
+    print_launcher(&state, query);
+    return;
+  }
+
+  if let Some(pos) = args.iter().position(|a| a == "--launch") {
+    let Some(query) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --launch <app id or name>");
+      std::process::exit(2);
+    };
+    run_launch(backend.as_ref(), &mut state, query);
+    return;
+  }
+
   let entries = dock_ui::build_entries(&state);
   tracing::info!(entries = entries.len(), "dock ready");
+}
+
+/// Print the launcher entries matching `query` (C-1).
+fn print_launcher(state: &AppState, query: &str) {
+  let entries = dock_ui::launcher_entries(state, query);
+  println!("{} apps", entries.len());
+  for e in entries {
+    println!("  - {} ({})", e.name, e.id);
+  }
+}
+
+/// Resolve a query to an app id, launch it, and report whether the launch met
+/// the C-1 500ms budget.
+fn run_launch(backend: &dyn Platform, state: &mut AppState, query: &str) {
+  // Exact id wins, then a unique name match from the launcher.
+  let mut target = state
+    .apps
+    .iter()
+    .find(|a| a.id == query)
+    .map(|a| a.id.clone());
+  if target.is_none() {
+    let matches = dock_ui::launcher_entries(state, query);
+    if matches.len() == 1 {
+      target = Some(matches[0].id.clone());
+    } else if matches.is_empty() {
+      eprintln!("no app matching {query:?}");
+      std::process::exit(1);
+    } else {
+      eprintln!("ambiguous query {query:?}; matches: {}", matches.len());
+      for m in matches {
+        eprintln!("  - {} ({})", m.name, m.id);
+      }
+      std::process::exit(1);
+    }
+  }
+  let app_id = target.unwrap();
+
+  // Drive the launch through the core: Message -> Command -> Platform.
+  let commands = state.update(Message::LaunchApp(app_id.clone()));
+  let start = Instant::now();
+  let mut result = Ok(());
+  for cmd in commands {
+    result = dispatch(backend, cmd);
+    if result.is_err() {
+      break;
+    }
+  }
+  let elapsed_ms = start.elapsed().as_millis() as u64;
+  let ok = result.is_ok();
+  state.update(Message::LaunchFinished {
+    app: app_id.clone(),
+    ok,
+    elapsed_ms,
+  });
+
+  match result {
+    Ok(()) => {
+      let within = elapsed_ms < 500;
+      println!(
+        "launched {app_id} in {elapsed_ms}ms ({})",
+        if within {
+          "within C-1 budget"
+        } else {
+          "OVER C-1 budget"
+        }
+      );
+      if !within {
+        std::process::exit(1);
+      }
+    }
+    Err(e) => {
+      eprintln!("launch failed: {e}");
+      std::process::exit(1);
+    }
+  }
+}
+
+/// Execute a core command against the platform backend.
+fn dispatch(backend: &dyn Platform, cmd: Command) -> Result<(), String> {
+  match cmd {
+    Command::Launch(id) => backend.launch(&id).map_err(|e| e.to_string()),
+    Command::FocusWindow(id) => backend.focus_window(id).map_err(|e| e.to_string()),
+    Command::MinimizeWindow(id) => backend.minimize_window(id).map_err(|e| e.to_string()),
+    Command::QuitApp(id) => backend.quit_app(&id).map_err(|e| e.to_string()),
+    Command::SwitchWorkspace(id) => backend.switch_workspace(id).map_err(|e| e.to_string()),
+  }
 }
 
 fn init_logging() {

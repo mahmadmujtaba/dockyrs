@@ -26,7 +26,7 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| C-1 | App launcher | Dock lists installed apps discovered from the OS app registry on all three platforms; launching an app starts it within 500ms. |
+| C-1 | App launcher | Dock lists installed apps discovered from the OS app registry on all three platforms; launching an app starts it within 500ms. **[~] app discovery + launch + launcher search/filter + command dispatch done on Linux; UI rendering and macOS/Windows pending.** |
 | C-2 | Pinned apps | Users can pin/unpin apps; pin state persists across restarts; order is preserved. |
 | C-3 | Running apps | Running apps appear automatically and indicate running state visually (dot/indicator). |
 | C-4 | Auto-hide & always-visible | Both modes configurable; auto-hide triggers within 150ms of pointer at the screen edge; hides again within 150ms of pointer leaving. |
