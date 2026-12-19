@@ -124,10 +124,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test workspace
-        run: cargo test --workspace --features "${{ matrix.features }}"
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --features "${{ matrix.features }}" 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Surface failing tests/panics as check-run annotations (the job
+            # log itself is not reachable without authentication).
+            grep -E '^(test .* FAILED|failures:|---- .* stdout ----|thread .* panicked|test result: FAILED|error(\[E[0-9]+\])?:)' test.log \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            echo "::error::cargo test exited with status $status"
+          fi
+          exit $status
       - name: Test X11 backend (Linux)
         if: matrix.name == 'linux'
-        run: cargo test -p dock-backends --features linux-x11
+        shell: bash
+        run: |
+          set +e
+          cargo test -p dock-backends --features linux-x11 2>&1 | tee x11-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^(test .* FAILED|failures:|---- .* stdout ----|thread .* panicked|test result: FAILED|error(\[E[0-9]+\])?:)' x11-test.log \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            echo "::error::x11 backend tests exited with status $status"
+          fi
+          exit $status
 
   check-wasm-plugins:
     name: plugins (wasm host)

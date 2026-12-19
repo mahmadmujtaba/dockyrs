@@ -120,6 +120,14 @@ mod tests {
     std::fs::remove_dir_all(&dir).ok();
   }
 
+  /// Force a distinct modification time on `path` so the watcher sees a change
+  /// even on filesystems with coarse timestamp resolution (e.g. Windows/FAT).
+  fn bump_mtime(path: &Path) {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+      let _ = file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5));
+    }
+  }
+
   #[test]
   fn config_watcher_detects_valid_edit_and_ignores_invalid() {
     let dir = std::env::temp_dir().join(format!("dockyrs-watch-{}", std::process::id()));
@@ -133,15 +141,15 @@ mod tests {
     assert!(watcher.poll().is_none());
 
     // A valid edit is picked up (hot-reload).
-    std::thread::sleep(std::time::Duration::from_millis(20));
     cfg.dock.position = "left".into();
     save_config(&path, &cfg).unwrap();
+    bump_mtime(&path);
     let reloaded = watcher.poll().expect("valid edit should reload");
     assert_eq!(reloaded.dock.position, "left");
 
     // An invalid edit is ignored (no config, previous stays).
-    std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(&path, "not valid toml = = =").unwrap();
+    bump_mtime(&path);
     assert!(watcher.poll().is_none());
     std::fs::remove_dir_all(&dir).ok();
   }
