@@ -12,6 +12,18 @@ pub struct Config {
   pub appearance: AppearanceConfig,
   /// Per-display overrides keyed by monitor name/identifier (C-5).
   pub displays: std::collections::HashMap<String, DisplayConfig>,
+  /// Onboarding state (A-3).
+  pub onboarding: OnboardingConfig,
+}
+
+/// First-run onboarding state (A-3).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnboardingConfig {
+  /// Whether the onboarding flow has been completed or skipped.
+  pub completed: bool,
+  /// Whether the user explicitly skipped onboarding.
+  pub skipped: bool,
 }
 
 /// Per-display settings; `None` fields fall back to the global `dock` config.

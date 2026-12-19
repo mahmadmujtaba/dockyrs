@@ -106,6 +106,49 @@ fn main() {
     return;
   }
 
+  // A-2: print the accessibility descriptions (screen-reader announcements).
+  if args.iter().any(|a| a == "--a11y") {
+    let nodes = dock_ui::a11y_nodes(&state);
+    println!("{} a11y nodes", nodes.len());
+    for n in nodes {
+      println!("  {} [{}]: {}", n.name, n.role.as_str(), n.description);
+    }
+    return;
+  }
+
+  // A-3: onboarding state / actions.
+  if let Some(pos) = args.iter().position(|a| a == "--onboarding") {
+    let action = args.get(pos + 1).map(String::as_str).unwrap_or("status");
+    match action {
+      "status" => println!("onboarding visible: {}", state.onboarding_visible()),
+      "complete" => {
+        apply_and_persist(&mut state, Message::OnboardingComplete, &config_path);
+        println!("onboarding completed");
+      }
+      "skip" => {
+        apply_and_persist(&mut state, Message::OnboardingSkip, &config_path);
+        println!("onboarding skipped");
+      }
+      "restart" => {
+        apply_and_persist(&mut state, Message::OnboardingRestart, &config_path);
+        println!("onboarding restarted");
+      }
+      _ => {
+        eprintln!("usage: dockyrs --onboarding <status|complete|skip|restart>");
+        std::process::exit(2);
+      }
+    }
+    return;
+  }
+
+  // A-1: print the documented keyboard shortcuts.
+  if args.iter().any(|a| a == "--shortcuts") {
+    for (keys, action) in dock_ui::keyboard_shortcuts() {
+      println!("  {keys:<24} {action}");
+    }
+    return;
+  }
+
   // S-1: print the right-click context menu for an app.
   if let Some(pos) = args.iter().position(|a| a == "--menu") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");

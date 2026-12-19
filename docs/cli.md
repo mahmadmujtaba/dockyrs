@@ -64,6 +64,24 @@ dockyrs --tray                  # list system tray items
 dockyrs --widgets               # live battery / clock / quick toggles
 ```
 
+## Keyboard, accessibility & onboarding (A-1..A-3)
+
+```sh
+dockyrs --shortcuts            # print the documented keyboard shortcuts
+dockyrs --a11y                 # print accessible names/roles/descriptions
+dockyrs --onboarding status    # show/skip/complete/restart onboarding
+```
+
+Keyboard shortcuts (A-1):
+
+| Keys | Action |
+|---|---|
+| `Left` / `Right` | Move focus between dock items (wraps) |
+| `Home` / `End` | Jump to first / last item |
+| `Enter` / `Space` | Activate the focused item |
+| `Context Menu` / `Shift+F10` | Open the focused item's menu |
+| `Escape` | Close menus and overlays |
+
 ## Diagnostics (R-1, R-2)
 
 ```sh

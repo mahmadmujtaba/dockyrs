@@ -86,6 +86,6 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| A-1 | Keyboard navigation | The dock and its menus are fully usable from the keyboard (focus, select, activate) with documented shortcuts. |
-| A-2 | Screen-reader accessibility | Dock items, labels, and states are exposed to the OS accessibility API and announced correctly on all three platforms. |
-| A-3 | Onboarding & defaults | First run presents an onboarding flow and sensible defaults; onboarding can be skipped and re-run from settings. |
+| A-1 | Keyboard navigation | The dock and its menus are fully usable from the keyboard (focus, select, activate) with documented shortcuts. **[x] `KeyboardNav` (Left/Right wrap, Home/End, Enter/Space activate, ContextMenu, Escape), `keyboard_shortcuts()` documented in `docs/cli.md`, `--shortcuts` CLI.** |
+| A-2 | Screen-reader accessibility | Dock items, labels, and states are exposed to the OS accessibility API and announced correctly on all three platforms. **[~] `a11y` module (Role, A11yState, A11yNode, `item_node`/`announcement`), `a11y_nodes` view-model, `--a11y` CLI; wiring the nodes into the OS accessibility API per platform pending.** |
+| A-3 | Onboarding & defaults | First run presents an onboarding flow and sensible defaults; onboarding can be skipped and re-run from settings. **[x] `OnboardingConfig` persisted, `onboarding_visible`, `OnboardingComplete/Skip/Restart` (persisted), sensible config defaults, `--onboarding` CLI.** |

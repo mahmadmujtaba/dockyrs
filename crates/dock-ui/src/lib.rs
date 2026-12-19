@@ -327,6 +327,32 @@ pub struct DockEntryView {
   pub badge: u32,
 }
 
+/// Build accessibility nodes for the current dock entries (A-2).
+pub fn a11y_nodes(state: &AppState) -> Vec<dock_core::a11y::A11yNode> {
+  build_entries(state)
+    .into_iter()
+    .map(|e| {
+      dock_core::a11y::item_node(&e.name, e.pinned, e.running, e.window_count, e.badge, false)
+    })
+    .collect()
+}
+
+/// Whether the onboarding flow should be shown (A-3).
+pub fn onboarding_visible(state: &AppState) -> bool {
+  state.onboarding_visible()
+}
+
+/// Documented keyboard shortcuts (A-1).
+pub fn keyboard_shortcuts() -> Vec<(&'static str, &'static str)> {
+  vec![
+    ("Left / Right", "Move focus between dock items"),
+    ("Home / End", "Jump to first / last item"),
+    ("Enter / Space", "Activate the focused item"),
+    ("Context Menu / Shift+F10", "Open the focused item's menu"),
+    ("Escape", "Close menus and overlays"),
+  ]
+}
+
 /// A render-ready tray item (S-2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrayItemView {

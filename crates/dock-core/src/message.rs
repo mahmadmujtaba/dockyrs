@@ -52,6 +52,12 @@ pub enum Message {
   TrayActivated(String),
   /// Live widget data from the host (S-4).
   SetWidgets(Vec<dock_plugins::Widget>),
+  /// Finish the onboarding flow (A-3).
+  OnboardingComplete,
+  /// Skip the onboarding flow (A-3).
+  OnboardingSkip,
+  /// Re-run onboarding from settings (A-3).
+  OnboardingRestart,
   /// Configuration reloaded from disk.
   ApplyConfig(Config),
   /// Update the appearance (theme/icon pack/sizes) live and persist it (U-1/U-2).

@@ -164,6 +164,11 @@ impl AppState {
     self.windows.iter().filter(|w| w.app == app).collect()
   }
 
+  /// Whether the onboarding flow should be shown (first run, A-3).
+  pub fn onboarding_visible(&self) -> bool {
+    !self.config.onboarding.completed
+  }
+
   /// Unread notification badge count for an app (S-3), 0 if none.
   pub fn badge_for(&self, app: &str) -> u32 {
     self.badges.get(app).copied().unwrap_or(0)
@@ -247,6 +252,21 @@ impl AppState {
         } else {
           self.badges.insert(app, count);
         }
+      }
+      // A-3: onboarding — completing/skipping persists; restarting re-arms it.
+      Message::OnboardingComplete => {
+        self.config.onboarding.completed = true;
+        commands.push(Command::SaveConfig(Box::new(self.config.clone())));
+      }
+      Message::OnboardingSkip => {
+        self.config.onboarding.completed = true;
+        self.config.onboarding.skipped = true;
+        commands.push(Command::SaveConfig(Box::new(self.config.clone())));
+      }
+      Message::OnboardingRestart => {
+        self.config.onboarding.completed = false;
+        self.config.onboarding.skipped = false;
+        commands.push(Command::SaveConfig(Box::new(self.config.clone())));
       }
       // S-2: tray items from the backend.
       Message::SetTray(items) => self.tray = items,
@@ -546,6 +566,30 @@ mod tests {
     assert!(state.switcher.open);
     state.update(Message::SwitcherCancel);
     assert!(!state.switcher.open);
+  }
+
+  #[test]
+  fn onboarding_first_run_complete_skip_and_restart() {
+    let mut state = AppState::new(Config::default());
+    // First run: onboarding is shown.
+    assert!(state.onboarding_visible());
+
+    // Skipping persists and hides it.
+    let cmds = state.update(Message::OnboardingSkip);
+    assert!(!state.onboarding_visible());
+    assert!(state.config.onboarding.completed);
+    assert!(state.config.onboarding.skipped);
+    assert!(matches!(&cmds[0], Command::SaveConfig(cfg) if cfg.onboarding.completed));
+
+    // Restarting from settings re-arms onboarding.
+    state.update(Message::OnboardingRestart);
+    assert!(state.onboarding_visible());
+    assert!(!state.config.onboarding.skipped);
+
+    // Completing hides it again.
+    state.update(Message::OnboardingComplete);
+    assert!(!state.onboarding_visible());
+    assert!(!state.config.onboarding.skipped);
   }
 
   #[test]
