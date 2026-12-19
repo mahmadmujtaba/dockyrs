@@ -79,6 +79,28 @@ pub fn is_dock_visible(visible: bool) -> bool {
   visible
 }
 
+/// Render the workspace switcher (N-1): one button per workspace, with the
+/// current workspace highlighted. Clicking emits `on_select(id)`.
+pub fn view_workspace_switcher<'a, M: 'static + Clone>(
+  workspaces: &'a [crate::WorkspaceEntryView],
+  on_select: impl Fn(u64) -> M + 'a,
+) -> Element<'a, M> {
+  let mut bar = row![].spacing(4);
+  for ws in workspaces {
+    let label = if ws.current {
+      format!("[{}]", ws.name)
+    } else {
+      ws.name.clone()
+    };
+    bar = bar.push(
+      button(text(label).size(11))
+        .padding(4)
+        .on_press(on_select(ws.id)),
+    );
+  }
+  container(bar).padding(4).into()
+}
+
 /// Drop-target feedback for the dock: which slot the dragged item will land in
 /// (C-9). Returns the index of the highlighted slot, if any.
 pub fn drop_indicator_index(target: Option<dock_core::drag::DropTarget>) -> Option<usize> {

@@ -12,8 +12,11 @@ pub enum Message {
   SetApps(Vec<AppInfo>),
   /// Backend reported the window list.
   SetWindows(Vec<WindowInfo>),
-  /// A list of workspaces and the current one.
-  SetWorkspaces { current: u64, all: Vec<u64> },
+  /// A list of workspaces (with names) and the current one.
+  SetWorkspaces {
+    current: u64,
+    all: Vec<dock_platform::WorkspaceInfo>,
+  },
   /// Pin an app to the dock.
   PinApp(String),
   /// Unpin an app from the dock.
@@ -36,6 +39,9 @@ pub enum Message {
   MinimizeWindow(u64),
   /// Request to switch workspace. Emits `Command::SwitchWorkspace`.
   SwitchWorkspace(u64),
+  /// Click a workspace in the switcher (N-1). Emits `SwitchWorkspace` when the
+  /// workspace exists; no-op for an unknown id.
+  SelectWorkspace(u64),
   /// Update an app's notification badge (0 clears it).
   SetBadge { app: String, count: u32 },
   /// Configuration reloaded from disk.

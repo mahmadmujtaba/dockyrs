@@ -16,7 +16,8 @@ mod launcher;
 #[cfg(feature = "ui")]
 pub use dock_view::{
   drop_indicator_index, previews_visible, shows_pin_target, shows_running_indicator, view_dock,
-  view_dock_magnified, view_preview_list, view_window_list, window_list_visible,
+  view_dock_magnified, view_preview_list, view_window_list, view_workspace_switcher,
+  window_list_visible,
 };
 
 #[cfg(feature = "ui")]
@@ -41,6 +42,8 @@ pub fn run_dock(state: AppState) -> iced::Result {
     magnify_amount: dock_core::animation::Animation,
     /// Drag-and-drop state (C-9).
     drag: dock_core::drag::DragState,
+    /// Workspace switcher entries (N-1).
+    workspaces: Vec<WorkspaceEntryView>,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -92,10 +95,14 @@ pub fn run_dock(state: AppState) -> iced::Result {
           // The host applies the resulting reorder/pin message via dock-core.
           let _ = self.drag.drop_item();
         }
+        DockMessage::SelectWorkspace(_) => {
+          // The host dispatches Command::SwitchWorkspace.
+        }
       }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
+      let switcher = view_workspace_switcher(&self.workspaces, DockMessage::SelectWorkspace);
       let dock = view_dock_magnified(
         &self.entries,
         self.auto_hide.is_visible(),
@@ -128,11 +135,11 @@ pub fn run_dock(state: AppState) -> iced::Result {
               DockMessage::PreviewFocus,
               DockMessage::PreviewMinimize,
             );
-            return iced::widget::column![list, dock].into();
+            return iced::widget::column![switcher, list, dock].into();
           }
         }
       }
-      dock
+      iced::widget::column![switcher, dock].into()
     }
   }
   let entries = build_entries(&state);
@@ -149,6 +156,7 @@ pub fn run_dock(state: AppState) -> iced::Result {
         magnify: dock_core::animation::MagnifyConfig::default(),
         magnify_amount: dock_core::animation::Animation::new(0.0, 150.0),
         drag: dock_core::drag::DragState::new(),
+        workspaces: build_workspaces(&state),
       },
       iced::Task::none(),
     )
@@ -199,6 +207,8 @@ pub enum DockMessage {
   DragCancel,
   /// Drop the dragged item (C-9).
   DragDrop,
+  /// Switch to a workspace (N-1).
+  SelectWorkspace(u64),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).
@@ -273,6 +283,27 @@ pub struct DockEntryView {
   pub badge: u32,
 }
 
+/// A render-ready workspace switch entry (N-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkspaceEntryView {
+  pub id: u64,
+  pub name: String,
+  pub current: bool,
+}
+
+/// Build the workspace switcher entries from the core state (N-1).
+pub fn build_workspaces(state: &AppState) -> Vec<WorkspaceEntryView> {
+  state
+    .workspaces
+    .iter()
+    .map(|w| WorkspaceEntryView {
+      id: w.id,
+      name: w.name.clone(),
+      current: w.id == state.current_workspace,
+    })
+    .collect()
+}
+
 /// Build render-ready entries from the core state.
 pub fn build_entries(state: &AppState) -> Vec<DockEntryView> {
   state
@@ -331,6 +362,48 @@ mod tests {
   use dock_core::config::Config;
   use dock_core::message::Message;
   use dock_platform::{AppInfo, WindowInfo};
+
+  #[test]
+  fn workspace_switcher_highlights_current_and_updates_live() {
+    use dock_platform::WorkspaceInfo;
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetWorkspaces {
+      current: 1,
+      all: vec![
+        WorkspaceInfo {
+          id: 0,
+          name: "1".into(),
+        },
+        WorkspaceInfo {
+          id: 1,
+          name: "2".into(),
+        },
+      ],
+    });
+    let entries = build_workspaces(&state);
+    assert_eq!(entries.len(), 2);
+    assert!(!entries[0].current);
+    assert!(entries[1].current);
+
+    // Live update when the current workspace changes.
+    state.update(Message::WindowEvent(
+      dock_platform::WindowEvent::WorkspaceChanged(0),
+    ));
+    let entries = build_workspaces(&state);
+    assert!(entries[0].current);
+    assert!(!entries[1].current);
+
+    // A workspace list change is reflected.
+    state.update(Message::WindowEvent(
+      dock_platform::WindowEvent::WorkspaceListChanged(vec![WorkspaceInfo {
+        id: 0,
+        name: "Main".into(),
+      }]),
+    ));
+    let entries = build_workspaces(&state);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "Main");
+  }
 
   #[test]
   fn entries_include_badges_and_counts() {

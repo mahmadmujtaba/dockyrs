@@ -94,6 +94,51 @@ fn main() {
     return;
   }
 
+  // N-1: workspace switcher — show all workspaces with the current highlighted.
+  if args.iter().any(|a| a == "--workspaces") {
+    let entries = dock_ui::build_workspaces(&state);
+    println!(
+      "{} workspaces (current: {})",
+      entries.len(),
+      state.current_workspace
+    );
+    for w in entries {
+      println!("  {}{}", if w.current { "* " } else { "  " }, w.name);
+    }
+    return;
+  }
+
+  // N-1: switch workspace by id (measures latency against the 150ms budget).
+  if let Some(pos) = args.iter().position(|a| a == "--switch-workspace") {
+    let Some(id_str) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --switch-workspace <id>");
+      std::process::exit(2);
+    };
+    let Ok(id) = id_str.parse::<u64>() else {
+      eprintln!("workspace id must be a non-negative integer");
+      std::process::exit(2);
+    };
+    let cmds = state.update(Message::SelectWorkspace(id));
+    let start = Instant::now();
+    let mut ok = true;
+    for cmd in cmds {
+      if let Err(e) = dispatch(backend.as_ref(), cmd) {
+        eprintln!("switch failed: {e}");
+        ok = false;
+      }
+    }
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    if ok {
+      println!("switched to workspace {id} in {elapsed_ms}ms");
+      if elapsed_ms > 150 {
+        std::process::exit(1);
+      }
+    } else {
+      std::process::exit(1);
+    }
+    return;
+  }
+
   // C-8: show dock magnification sizes for a hovered index.
   if let Some(pos) = args.iter().position(|a| a == "--magnify") {
     let hovered: Option<usize> = args.get(pos + 1).and_then(|s| s.parse().ok());
@@ -608,7 +653,7 @@ fn load_initial_state(backend: &dyn Platform, state: &mut AppState) {
   if let Ok(ws) = backend.workspaces() {
     state.update(Message::SetWorkspaces {
       current: ws.current,
-      all: ws.all.into_iter().map(|w| w.id).collect(),
+      all: ws.all,
     });
   }
 }

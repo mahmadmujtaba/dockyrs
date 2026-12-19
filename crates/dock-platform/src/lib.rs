@@ -69,6 +69,8 @@ pub enum WindowEvent {
   WindowClosed(WindowId),
   WindowFocused(WindowId),
   WorkspaceChanged(WorkspaceId),
+  /// The set of workspaces changed (added/removed/renamed) (N-1).
+  WorkspaceListChanged(Vec<WorkspaceInfo>),
   /// A registered global hotkey was pressed; carries the action name.
   HotkeyPressed(String),
 }

@@ -40,7 +40,7 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| N-1 | Workspace switcher | Shows all workspaces with the current one highlighted; clicking switches within 150ms; updates live when workspaces change. |
+| N-1 | Workspace switcher | Shows all workspaces with the current one highlighted; clicking switches within 150ms; updates live when workspaces change. **[x] WorkspaceInfo (id+name) state, build_workspaces view-model (current highlighted), iced view_workspace_switcher, SelectWorkspace → SwitchWorkspace, live WorkspaceChanged/WorkspaceListChanged; `--workspaces` / `--switch-workspace` verified (0ms switch on this session).** |
 | N-2 | Per-app window list | Clicking an app with multiple windows opens its window list; selecting a window focuses it within 150ms. |
 | N-3 | Alt-Tab integration | Dock participates in the OS Alt-Tab/app-switcher flow or provides an equivalent switcher that lists dock-managed windows. |
 | N-4 | Minimize / unminimize | Minimizing a window animates it into its dock item; restoring animates it back out; state stays consistent with the OS. |

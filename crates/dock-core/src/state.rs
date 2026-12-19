@@ -1,6 +1,6 @@
 //! Application state and the update loop (feature C-1..C-9, N-1..N-4).
 
-use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo};
+use dock_platform::{AppInfo, WindowEvent, WindowId, WindowInfo, WorkspaceInfo};
 use std::collections::HashMap;
 
 use crate::command::Command;
@@ -34,7 +34,7 @@ pub struct AppState {
   pub windows: Vec<WindowInfo>,
   pub pinned: Vec<String>,
   pub focused_window: Option<WindowId>,
-  pub workspaces: Vec<u64>,
+  pub workspaces: Vec<WorkspaceInfo>,
   pub current_workspace: u64,
   /// Badge counts by app id.
   pub badges: HashMap<String, u32>,
@@ -216,6 +216,12 @@ impl AppState {
         self.current_workspace = current;
         self.workspaces = all;
       }
+      // N-1: clicking a workspace switches to it.
+      Message::SelectWorkspace(id) => {
+        if self.workspaces.iter().any(|w| w.id == id) {
+          commands.push(Command::SwitchWorkspace(id));
+        }
+      }
       Message::SetBadge { app, count } => {
         if count == 0 {
           self.badges.remove(&app);
@@ -293,6 +299,16 @@ impl AppState {
         }
       }
       WindowEvent::WorkspaceChanged(id) => self.current_workspace = id,
+      WindowEvent::WorkspaceListChanged(all) => {
+        self.workspaces = all;
+        if !self
+          .workspaces
+          .iter()
+          .any(|w| w.id == self.current_workspace)
+        {
+          self.current_workspace = self.workspaces.first().map(|w| w.id).unwrap_or(0);
+        }
+      }
       WindowEvent::HotkeyPressed(_) => {
         // Hotkey actions are dispatched by the caller that consumes events.
       }
