@@ -61,7 +61,7 @@ pub struct Hotkey {
 }
 
 /// Events emitted by a backend as OS state changes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
   AppLaunched(AppInfo),
   AppClosed(AppId),

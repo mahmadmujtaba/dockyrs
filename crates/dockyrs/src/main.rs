@@ -60,6 +60,40 @@ fn main() {
     return;
   }
 
+  // C-9: simulate dragging a pinned item to a slot (reorder + persist).
+  if let Some(pos) = args.iter().position(|a| a == "--drag") {
+    let (Some(query), Some(to)) = (args.get(pos + 1), args.get(pos + 2)) else {
+      eprintln!("usage: dockyrs --drag <app id or name> <to_index>");
+      std::process::exit(2);
+    };
+    let Ok(to) = to.parse::<usize>() else {
+      eprintln!("to_index must be a non-negative integer");
+      std::process::exit(2);
+    };
+    let id = resolve_app(&state, query);
+    let from = state.pinned.iter().position(|p| p == &id).unwrap_or(0);
+    let pinned = state.pinned.contains(&id);
+    state.update(Message::DragStart {
+      app: id,
+      from,
+      pinned,
+    });
+    state.update(Message::DragHover {
+      index: to,
+      pinned_count: state.pinned.len().max(to + 1),
+    });
+    for cmd in state.update(Message::DragDrop) {
+      if let Command::SaveConfig(cfg) = cmd {
+        if let Err(e) = storage::save_config(&config_path, &cfg) {
+          eprintln!("failed to save config: {e}");
+          std::process::exit(1);
+        }
+      }
+    }
+    print_pinned(&state);
+    return;
+  }
+
   // C-8: show dock magnification sizes for a hovered index.
   if let Some(pos) = args.iter().position(|a| a == "--magnify") {
     let hovered: Option<usize> = args.get(pos + 1).and_then(|s| s.parse().ok());

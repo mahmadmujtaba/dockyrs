@@ -79,6 +79,24 @@ pub fn is_dock_visible(visible: bool) -> bool {
   visible
 }
 
+/// Drop-target feedback for the dock: which slot the dragged item will land in
+/// (C-9). Returns the index of the highlighted slot, if any.
+pub fn drop_indicator_index(target: Option<dock_core::drag::DropTarget>) -> Option<usize> {
+  use dock_core::drag::DropTarget;
+  match target {
+    Some(DropTarget::PinnedSlot(i)) => Some(i),
+    Some(DropTarget::Pin) | Some(DropTarget::Unpin) | None => None,
+  }
+}
+
+/// Whether the dock should show "pin" drop feedback (C-9).
+pub fn shows_pin_target(target: Option<dock_core::drag::DropTarget>) -> bool {
+  matches!(
+    target,
+    Some(dock_core::drag::DropTarget::Pin | dock_core::drag::DropTarget::Unpin)
+  )
+}
+
 /// Render the dock entries with hover magnification (C-8).
 ///
 /// Each entry is sized by `dock_core::animation::magnify_sizes` given the
@@ -186,6 +204,20 @@ mod tests {
   fn visibility_flag_controls_rendering() {
     assert!(is_dock_visible(true));
     assert!(!is_dock_visible(false));
+  }
+
+  #[test]
+  fn drop_indicator_points_at_target_slot() {
+    use dock_core::drag::DropTarget;
+    assert_eq!(
+      drop_indicator_index(Some(DropTarget::PinnedSlot(2))),
+      Some(2)
+    );
+    assert_eq!(drop_indicator_index(Some(DropTarget::Pin)), None);
+    assert!(shows_pin_target(Some(DropTarget::Pin)));
+    assert!(shows_pin_target(Some(DropTarget::Unpin)));
+    assert!(!shows_pin_target(Some(DropTarget::PinnedSlot(0))));
+    assert!(!shows_pin_target(None));
   }
 
   #[test]

@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::layout::PointerZone;
 use crate::preview::Preview;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Message {
   /// Backend discovered the app list.
   SetApps(Vec<AppInfo>),
@@ -62,4 +62,18 @@ pub enum Message {
   WindowActivated(WindowId),
   /// Minimize a window from the exposed list.
   WindowMinimized(WindowId),
+  /// Begin dragging an item from `from`; `pinned` is its current pin state (C-9).
+  DragStart {
+    app: String,
+    from: usize,
+    pinned: bool,
+  },
+  /// Pointer moved over dock slot `index` with `pinned_count` pinned items.
+  DragHover { index: usize, pinned_count: usize },
+  /// Pointer left the dock (no drop target).
+  DragHoverNone,
+  /// Cancel the current drag.
+  DragCancel,
+  /// Finish the drag, applying the drop target if any.
+  DragDrop,
 }

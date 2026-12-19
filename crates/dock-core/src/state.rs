@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use crate::command::Command;
 use crate::config::Config;
+use crate::drag::DragState;
 use crate::layout::AutoHide;
 use crate::message::Message;
 use crate::preview::{HoverState, Preview};
@@ -49,6 +50,8 @@ pub struct AppState {
   pub previews: HashMap<String, Vec<Preview>>,
   /// The app whose window list is currently exposed (C-7).
   pub exposed_app: Option<String>,
+  /// Drag-and-drop state (C-9).
+  pub drag: DragState,
 }
 
 impl AppState {
@@ -70,6 +73,7 @@ impl AppState {
       hover: HoverState::default(),
       previews: HashMap::new(),
       exposed_app: None,
+      drag: DragState::new(),
     }
   }
 
@@ -254,6 +258,25 @@ impl AppState {
       Message::WindowMinimized(window) => {
         commands.push(Command::MinimizeWindow(window));
       }
+      // C-9 drag-and-drop: the drag state machine computes the drop target and
+      // the resulting reorder/pin message, which is applied recursively.
+      Message::DragStart { app, from, pinned } => {
+        self.drag.start(app, from, pinned);
+      }
+      Message::DragHover {
+        index,
+        pinned_count,
+      } => {
+        self.drag.hover(index, pinned_count);
+      }
+      Message::DragHoverNone => self.drag.hover_none(),
+      Message::DragCancel => self.drag.cancel(),
+      Message::DragDrop => {
+        if let Some(next) = self.drag.drop_item() {
+          let more = self.update(next);
+          commands.extend(more);
+        }
+      }
       Message::WindowEvent(event) => self.apply_window_event(event),
     }
     commands
@@ -298,6 +321,52 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn drag_reorders_pinned_and_persists() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::PinApp("a".into()));
+    state.update(Message::PinApp("b".into()));
+    state.update(Message::PinApp("c".into()));
+
+    state.update(Message::DragStart {
+      app: "c".into(),
+      from: 2,
+      pinned: true,
+    });
+    state.update(Message::DragHover {
+      index: 0,
+      pinned_count: 3,
+    });
+    let cmds = state.update(Message::DragDrop);
+
+    assert_eq!(state.pinned, vec!["c", "a", "b"]);
+    // The reorder persisted via SaveConfig.
+    assert!(cmds.iter().any(
+      |c| matches!(c, Command::SaveConfig(cfg) if cfg.dock.pinned_apps == vec!["c", "a", "b"])
+    ));
+    assert!(!state.drag.is_dragging());
+  }
+
+  #[test]
+  fn drag_unpinned_into_pinned_section_pins() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::PinApp("a".into()));
+    state.update(Message::SetApps(vec![app("a"), app("firefox")]));
+    state.update(Message::SetWindows(vec![win(1, "firefox")]));
+
+    state.update(Message::DragStart {
+      app: "firefox".into(),
+      from: 1,
+      pinned: false,
+    });
+    state.update(Message::DragHover {
+      index: 0,
+      pinned_count: 1,
+    });
+    state.update(Message::DragDrop);
+    assert!(state.pinned.contains(&"firefox".to_string()));
   }
 
   #[test]

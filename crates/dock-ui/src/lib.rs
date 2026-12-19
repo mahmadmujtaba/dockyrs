@@ -15,8 +15,8 @@ mod launcher;
 
 #[cfg(feature = "ui")]
 pub use dock_view::{
-  previews_visible, shows_running_indicator, view_dock, view_dock_magnified, view_preview_list,
-  view_window_list, window_list_visible,
+  drop_indicator_index, previews_visible, shows_pin_target, shows_running_indicator, view_dock,
+  view_dock_magnified, view_preview_list, view_window_list, window_list_visible,
 };
 
 #[cfg(feature = "ui")]
@@ -39,6 +39,8 @@ pub fn run_dock(state: AppState) -> iced::Result {
     magnify: dock_core::animation::MagnifyConfig,
     /// Eased magnification amount 0..1 (C-8).
     magnify_amount: dock_core::animation::Animation,
+    /// Drag-and-drop state (C-9).
+    drag: dock_core::drag::DragState,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -74,6 +76,21 @@ pub fn run_dock(state: AppState) -> iced::Result {
         }
         DockMessage::Tick(delta_ms) => {
           self.magnify_amount.advance(delta_ms);
+        }
+        DockMessage::DragStart { app, from, pinned } => {
+          self.drag.start(app, from, pinned);
+        }
+        DockMessage::DragHover {
+          index,
+          pinned_count,
+        } => {
+          self.drag.hover(index, pinned_count);
+        }
+        DockMessage::DragHoverNone => self.drag.hover_none(),
+        DockMessage::DragCancel => self.drag.cancel(),
+        DockMessage::DragDrop => {
+          // The host applies the resulting reorder/pin message via dock-core.
+          let _ = self.drag.drop_item();
         }
       }
       iced::Task::none()
@@ -131,6 +148,7 @@ pub fn run_dock(state: AppState) -> iced::Result {
         hovered_index: None,
         magnify: dock_core::animation::MagnifyConfig::default(),
         magnify_amount: dock_core::animation::Animation::new(0.0, 150.0),
+        drag: dock_core::drag::DragState::new(),
       },
       iced::Task::none(),
     )
@@ -167,6 +185,20 @@ pub enum DockMessage {
   HoverIndex(Option<usize>),
   /// Advance animations by `delta_ms` (C-8).
   Tick(f64),
+  /// Begin dragging an item (C-9).
+  DragStart {
+    app: String,
+    from: usize,
+    pinned: bool,
+  },
+  /// Pointer moved over a dock slot while dragging (C-9).
+  DragHover { index: usize, pinned_count: usize },
+  /// Pointer left the dock while dragging (C-9).
+  DragHoverNone,
+  /// Cancel the drag (C-9).
+  DragCancel,
+  /// Drop the dragged item (C-9).
+  DragDrop,
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).

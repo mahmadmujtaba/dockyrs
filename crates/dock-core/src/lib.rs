@@ -3,6 +3,7 @@
 pub mod animation;
 pub mod command;
 pub mod config;
+pub mod drag;
 pub mod layout;
 pub mod message;
 pub mod preview;
