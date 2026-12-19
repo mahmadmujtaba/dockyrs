@@ -587,7 +587,8 @@ fn run_dock_ui(state: AppState, backend: Box<dyn Platform>, config_path: &std::p
   };
   #[cfg(feature = "ui")]
   {
-    if let Err(e) = dock_ui::run_dock(state, backend) {
+    let platform: std::sync::Arc<dyn Platform> = backend.into();
+    if let Err(e) = dock_ui::run_dock(state, platform, Some(config_path.to_path_buf())) {
       eprintln!("dock ui error: {e}");
       std::process::exit(1);
     }

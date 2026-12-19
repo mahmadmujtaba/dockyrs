@@ -28,34 +28,61 @@ pub use launcher::{Launcher, LauncherMessage};
 
 /// Run the real dock window: borderless, transparent, always-on-top, edge-pinned,
 /// with icon rendering, hover magnification and click-to-launch/focus.
+///
+/// Takes the backend as an `Arc` so background refresh tasks can query it.
 #[cfg(feature = "ui")]
-pub fn run_dock(state: AppState, platform: Box<dyn dock_platform::Platform>) -> iced::Result {
+pub fn run_dock(
+  state: AppState,
+  platform: std::sync::Arc<dyn dock_platform::Platform>,
+  config_path: Option<std::path::PathBuf>,
+) -> iced::Result {
+  use dock_app::{DockApp, DockAppMessage};
   let settings = dock_app::dock_window_settings(&state.config);
-  // The app is stateful; boot once with `application`.
+
   struct App {
-    inner: dock_app::DockApp,
+    inner: DockApp,
   }
   impl App {
-    fn update(&mut self, msg: dock_app::DockAppMessage) -> iced::Task<dock_app::DockAppMessage> {
+    fn update(&mut self, msg: DockAppMessage) -> iced::Task<DockAppMessage> {
       self.inner.update(msg)
     }
-    fn view(&self) -> iced::Element<'_, dock_app::DockAppMessage> {
+    fn view(&self) -> iced::Element<'_, DockAppMessage> {
       self.inner.view()
     }
-    fn subscription(&self) -> iced::Subscription<dock_app::DockAppMessage> {
-      // Drive the magnification animation at ~60fps via ticks.
-      iced::time::every(std::time::Duration::from_millis(16))
-        .map(|_| dock_app::DockAppMessage::Tick(16.0))
+    fn subscription(&self) -> iced::Subscription<DockAppMessage> {
+      // Drive animations at ~60fps.
+      let ticks =
+        iced::time::every(std::time::Duration::from_millis(16)).map(|_| DockAppMessage::Tick(16));
+      // Learn the dock window's id when it opens (needed to resize it).
+      let opened = iced::window::open_events().map(DockAppMessage::WindowId);
+      // React to the window being resized (e.g. scale change / hotplug).
+      let resized = iced::event::listen_with(|event, _status, _window| match event {
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+          Some(DockAppMessage::WindowResized(size))
+        }
+        _ => None,
+      });
+      // Keyboard navigation (A-1): left/right/home/end/enter/escape.
+      let keys = iced::event::listen_with(|event, _status, _window| match event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
+          Some(DockAppMessage::Key(key))
+        }
+        _ => None,
+      });
+      iced::Subscription::batch([ticks, opened, resized, keys])
     }
   }
+
   let state_cell = std::cell::RefCell::new(Some(state));
   let platform_cell = std::cell::RefCell::new(Some(platform));
+  let path_cell = std::cell::RefCell::new(Some(config_path));
   let boot = move || {
     let state = state_cell.borrow_mut().take().expect("boot once");
     let platform = platform_cell.borrow_mut().take().expect("platform once");
+    let path = path_cell.borrow_mut().take().flatten();
     (
       App {
-        inner: dock_app::DockApp::new(state, platform),
+        inner: DockApp::new(state, platform, path),
       },
       iced::Task::none(),
     )
