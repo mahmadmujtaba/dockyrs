@@ -45,6 +45,14 @@ pub enum DockAppMessage {
   Hover(Option<usize>),
   /// Primary click on an item -> launch (C-1) or activate (N-2).
   Activate(usize),
+  /// Pointer button pressed on an item (C-9 drag start candidate).
+  Press(usize),
+  /// Pointer button released on an item (C-9: drop or click).
+  Release(usize),
+  /// Pointer button released anywhere in the dock window (ends a drag, C-9).
+  ReleaseAny,
+  /// Pointer moved to a position (window-local, logical px) (C-9).
+  Move(iced::Point),
   /// Middle click on an item -> open a new window.
   NewWindow(usize),
   /// Right click on an item -> open its context menu (S-1).
@@ -128,6 +136,12 @@ pub struct DockApp {
   hover_clear_ms: u64,
   /// Whether the pointer is currently inside the dock window.
   pointer_inside: bool,
+  /// Pointer press state for click-vs-drag disambiguation (C-9).
+  press: Option<(usize, iced::Point)>,
+  /// Last pointer position (window-local logical px).
+  last_pos: iced::Point,
+  /// Whether a drag is currently in progress (C-9).
+  drag_active: bool,
 }
 
 impl DockApp {
@@ -163,6 +177,9 @@ impl DockApp {
       pointer_away_ms: 0,
       hover_clear_ms: 0,
       pointer_inside: false,
+      press: None,
+      last_pos: iced::Point::ORIGIN,
+      drag_active: false,
     }
   }
 
@@ -405,13 +422,64 @@ impl DockApp {
           }
         }
       }
+      DockAppMessage::Press(index) => {
+        // A press arms a click; moving far enough turns it into a drag (C-9).
+        self.press = Some((index, self.last_pos));
+      }
+      DockAppMessage::Move(pos) => {
+        self.last_pos = pos;
+        if let Some((index, start)) = self.press {
+          let dx = pos.x - start.x;
+          let dy = pos.y - start.y;
+          if !self.drag_active && (dx * dx + dy * dy) > 12.0 * 12.0 {
+            if let Some(entry) = self.entries.get(index).cloned() {
+              // Begin a drag through the core drag state machine.
+              self.apply(Message::DragStart {
+                app: entry.id.clone(),
+                from: index,
+                pinned: entry.pinned,
+              });
+              self.drag_active = true;
+              self.menu = None;
+            }
+          }
+          if self.drag_active {
+            // Report which slot the pointer is over (drop target feedback).
+            let pinned_count = self.state.pinned.len();
+            let idx = self.tile_index_at(pos);
+            match idx {
+              Some(i) => self.apply(Message::DragHover {
+                index: i,
+                pinned_count,
+              }),
+              None => self.apply(Message::DragHoverNone),
+            }
+          }
+        }
+      }
+      DockAppMessage::Release(index) => {
+        self.press = None;
+        if self.drag_active {
+          self.drag_active = false;
+          self.apply(Message::DragDrop);
+        } else {
+          // No drag: treat as a click.
+          return self.update(DockAppMessage::Activate(index));
+        }
+      }
+      DockAppMessage::ReleaseAny => {
+        self.press = None;
+        if self.drag_active {
+          self.drag_active = false;
+          self.apply(Message::DragDrop);
+        }
+      }
       DockAppMessage::NewWindow(index) => {
         if let Some(entry) = self.entries.get(index).cloned() {
           self.apply(Message::LaunchApp(entry.id));
         }
       }
       DockAppMessage::OpenMenu(index) => {
-        eprintln!("open menu {index}");
         if let Some(entry) = self.entries.get(index).cloned() {
           self.menu = Some((
             entry.id.clone(),
@@ -582,6 +650,34 @@ impl DockApp {
     h
   }
 
+  /// Map a window-local pointer position to the dock entry index whose icon
+  /// column it is over (C-9 drag targeting). Mirrors the view's icon layout
+  /// (magnified sizes included).
+  fn tile_index_at(&self, pos: iced::Point) -> Option<usize> {
+    let n = self.entries.len();
+    if n == 0 || !self.visible {
+      return None;
+    }
+    let spacing = self.state.config.appearance.spacing as f32;
+    let sizes = dock_core::animation::magnify_sizes_with_amount(
+      n,
+      self.hovered,
+      self.magnify,
+      self.magnify_amount.value,
+    );
+    let widths: Vec<f32> = sizes.iter().map(|s| (*s as f32).max(28.0)).collect();
+    let row_w: f32 = widths.iter().sum::<f32>() + (n - 1) as f32 * spacing;
+    let start = (self.size.width - row_w) / 2.0;
+    let mut x = start;
+    for (i, w) in widths.iter().enumerate() {
+      if pos.x >= x && pos.x <= x + *w {
+        return Some(i);
+      }
+      x += *w + spacing;
+    }
+    None
+  }
+
   /// The current dock theme, colors included (U-1).
   fn dock_theme(&self) -> DockTheme {
     DockTheme::resolve(&self.state.config.appearance.theme)
@@ -614,9 +710,14 @@ impl DockApp {
 
     // --- Icon row ---------------------------------------------------------
     let mut icons = row![].spacing(spacing).align_y(Alignment::End);
+    // Drop-slot highlight while dragging (C-9).
+    let drop_slot = match self.state.drag.target {
+      Some(dock_core::drag::DropTarget::PinnedSlot(i)) => Some(i),
+      _ => None,
+    };
     for (i, entry) in self.entries.iter().enumerate() {
       let size = sizes.get(i).copied().unwrap_or(icon) as f32;
-      let focused = self.focus == Some(i);
+      let focused = self.focus == Some(i) || drop_slot == Some(i);
       let tile = self.view_entry(i, entry, size, focused, accent, fg);
       icons = icons.push(tile);
     }
@@ -785,6 +886,8 @@ impl DockApp {
     )
     .on_enter(DockAppMessage::PointerOver(true))
     .on_exit(DockAppMessage::PointerOver(false))
+    .on_move(DockAppMessage::Move)
+    .on_release(DockAppMessage::ReleaseAny)
     .into()
   }
 
@@ -929,7 +1032,8 @@ impl DockApp {
         .center_x(Length::Fixed(size.max(28.0)))
         .align_y(Alignment::End),
     )
-    .on_press(DockAppMessage::Activate(i))
+    .on_press(DockAppMessage::Press(i))
+    .on_release(DockAppMessage::Release(i))
     .on_middle_press(DockAppMessage::NewWindow(i))
     .on_right_press(DockAppMessage::OpenMenu(i))
     .on_enter(DockAppMessage::Hover(Some(i)))
