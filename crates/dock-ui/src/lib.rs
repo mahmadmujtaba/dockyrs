@@ -13,21 +13,30 @@ mod launcher;
 #[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
 
-/// Run the iced launcher for the given app state (feature C-1).
+/// Run the iced launcher for the given app state (features C-1, C-2).
 ///
-/// On selection it prints the chosen app id to stdout and exits, so a host can
-/// launch it.
+/// Persists pin/unpin changes to `config_path`; on selection it prints the
+/// chosen app id to stdout and exits, so a host can launch it.
 #[cfg(feature = "ui")]
-pub fn run_launcher(state: AppState) -> iced::Result {
+pub fn run_launcher(state: AppState, config_path: std::path::PathBuf) -> iced::Result {
+  use dock_core::command::Command;
   use iced::application;
 
   struct App {
     launcher: Launcher,
+    config_path: std::path::PathBuf,
   }
 
   impl App {
     fn update(&mut self, msg: LauncherMessage) -> iced::Task<LauncherMessage> {
-      let (task, selected) = self.launcher.update(msg);
+      let (task, selected, commands) = self.launcher.update(msg);
+      for cmd in commands {
+        if let Command::SaveConfig(cfg) = cmd {
+          if let Err(e) = dock_core::storage::save_config(&self.config_path, &cfg) {
+            eprintln!("failed to save config: {e}");
+          }
+        }
+      }
       if let Some(id) = selected {
         // Exit after printing so the host can launch the chosen app.
         println!("{id}");
@@ -42,11 +51,17 @@ pub fn run_launcher(state: AppState) -> iced::Result {
   }
 
   let state = std::cell::RefCell::new(Some(state));
+  let config_path = std::cell::RefCell::new(Some(config_path));
   let boot = move || -> (App, iced::Task<LauncherMessage>) {
     let state = state.borrow_mut().take().expect("boot called once");
+    let config_path = config_path
+      .borrow_mut()
+      .take()
+      .expect("config path set once");
     (
       App {
         launcher: Launcher::new(state),
+        config_path,
       },
       iced::Task::none(),
     )

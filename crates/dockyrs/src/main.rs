@@ -36,7 +36,7 @@ fn main() {
   tracing::info!(apps = state.apps.len(), "discovered apps");
 
   if args.iter().any(|a| a == "--ui") {
-    run_ui(state);
+    run_ui(state, config_path.clone());
     return;
   }
 
@@ -106,20 +106,18 @@ fn main() {
   tracing::info!(entries = entries.len(), "dock ready");
 }
 
-/// Run the graphical launcher (requires the `ui` feature), then launch the
-/// chosen app.
-fn run_ui(state: AppState) {
+/// Run the graphical launcher (requires the `ui` feature).
+fn run_ui(state: AppState, config_path: PathBuf) {
   #[cfg(feature = "ui")]
   {
-    let _ = &state;
-    if let Err(e) = dock_ui::run_launcher(state) {
+    if let Err(e) = dock_ui::run_launcher(state, config_path) {
       eprintln!("ui error: {e}");
       std::process::exit(1);
     }
   }
   #[cfg(not(feature = "ui"))]
   {
-    let _ = &state;
+    let _ = (&state, &config_path);
     eprintln!("built without the `ui` feature; run with --features ui");
     std::process::exit(2);
   }
