@@ -95,6 +95,12 @@ impl AppState {
     items
   }
 
+  /// Mirror the pinned list into the config and emit a save command (C-2).
+  fn sync_pinned_config(&mut self, commands: &mut Vec<Command>) {
+    self.config.dock.pinned_apps = self.pinned.clone();
+    commands.push(Command::SaveConfig(Box::new(self.config.clone())));
+  }
+
   /// Handle a message, mutating state and returning the platform commands to
   /// execute as a result (modeled after iced's update loop).
   pub fn update(&mut self, msg: Message) -> Vec<Command> {
@@ -105,9 +111,26 @@ impl AppState {
       Message::PinApp(id) => {
         if !self.pinned.contains(&id) {
           self.pinned.push(id);
+          self.sync_pinned_config(&mut commands);
         }
       }
-      Message::UnpinApp(id) => self.pinned.retain(|p| p != &id),
+      Message::UnpinApp(id) => {
+        let before = self.pinned.len();
+        self.pinned.retain(|p| p != &id);
+        if self.pinned.len() != before {
+          self.sync_pinned_config(&mut commands);
+        }
+      }
+      Message::MovePinned { app, to } => {
+        if let Some(from) = self.pinned.iter().position(|p| p == &app) {
+          let item = self.pinned.remove(from);
+          let idx = to.min(self.pinned.len());
+          self.pinned.insert(idx, item);
+          if from != idx {
+            self.sync_pinned_config(&mut commands);
+          }
+        }
+      }
       Message::LaunchApp(id) => {
         if !self.launching.contains(&id) {
           self.launching.push(id.clone());
@@ -189,6 +212,74 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn pinned_order_from_config_is_preserved() {
+    // Simulates a restart: load config with pinned order, rebuild state.
+    let mut cfg = Config::default();
+    cfg.dock.pinned_apps = vec!["c".into(), "a".into(), "b".into()];
+    let mut state = AppState::new(cfg);
+    state.update(Message::SetApps(vec![app("a"), app("b"), app("c")]));
+
+    let order: Vec<String> = state.dock_items().into_iter().map(|i| i.app.id).collect();
+    assert_eq!(order, vec!["c", "a", "b"]);
+  }
+
+  #[test]
+  fn pin_unpin_emit_save_and_sync_config() {
+    let mut state = AppState::new(Config::default());
+
+    let cmds = state.update(Message::PinApp("a".into()));
+    assert!(matches!(&cmds[0], Command::SaveConfig(cfg) if cfg.dock.pinned_apps == vec!["a"]));
+    assert_eq!(state.config.dock.pinned_apps, vec!["a"]);
+
+    // Pinning an already-pinned app emits no save.
+    assert!(state.update(Message::PinApp("a".into())).is_empty());
+
+    // Pinning a second app keeps order.
+    state.update(Message::PinApp("b".into()));
+    assert_eq!(state.pinned, vec!["a", "b"]);
+
+    // Unpin emits a save and updates config.
+    let cmds = state.update(Message::UnpinApp("a".into()));
+    assert!(matches!(&cmds[0], Command::SaveConfig(cfg) if cfg.dock.pinned_apps == vec!["b"]));
+    assert_eq!(state.pinned, vec!["b"]);
+
+    // Unpinning an absent app emits nothing.
+    assert!(state.update(Message::UnpinApp("zzz".into())).is_empty());
+  }
+
+  #[test]
+  fn move_pinned_reorders_and_persists() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::PinApp("a".into()));
+    state.update(Message::PinApp("b".into()));
+    state.update(Message::PinApp("c".into()));
+
+    let cmds = state.update(Message::MovePinned {
+      app: "c".into(),
+      to: 0,
+    });
+    assert_eq!(state.pinned, vec!["c", "a", "b"]);
+    assert!(
+      matches!(&cmds[0], Command::SaveConfig(cfg) if cfg.dock.pinned_apps == vec!["c", "a", "b"])
+    );
+
+    // Moving beyond the end clamps to the last position.
+    state.update(Message::MovePinned {
+      app: "c".into(),
+      to: 99,
+    });
+    assert_eq!(state.pinned, vec!["a", "b", "c"]);
+
+    // Moving an absent app does nothing.
+    assert!(state
+      .update(Message::MovePinned {
+        app: "nope".into(),
+        to: 0,
+      })
+      .is_empty());
   }
 
   #[test]

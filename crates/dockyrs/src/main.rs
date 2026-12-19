@@ -1,18 +1,25 @@
 //! dockyrs binary entrypoint: wiring, startup, and initial state loading.
 
 use dock_core::command::Command;
-use dock_core::config::Config;
 use dock_core::message::Message;
 use dock_core::state::AppState;
+use dock_core::storage;
 use dock_platform::{Capability, Platform};
+use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() {
   init_logging();
   let args: Vec<String> = std::env::args().collect();
 
-  // TODO(E-2): resolve OS config paths and load the user config.
-  let config = Config::default();
+  // Config path: `--config <path>` or the per-OS default.
+  let config_path = args
+    .iter()
+    .position(|a| a == "--config")
+    .and_then(|p| args.get(p + 1))
+    .map(PathBuf::from)
+    .unwrap_or_else(storage::config_path);
+  let config = storage::load_config(&config_path);
   let mut state = AppState::new(config);
 
   // Use the native backend when its feature is enabled, otherwise fall back
@@ -43,8 +50,105 @@ fn main() {
     return;
   }
 
+  // C-2 pinning commands.
+  if let Some(pos) = args.iter().position(|a| a == "--pin") {
+    let Some(query) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --pin <app id or name>");
+      std::process::exit(2);
+    };
+    let id = resolve_app(&state, query);
+    apply_and_persist(&mut state, Message::PinApp(id), &config_path);
+    print_pinned(&state);
+    return;
+  }
+
+  if let Some(pos) = args.iter().position(|a| a == "--unpin") {
+    let Some(query) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --unpin <app id or name>");
+      std::process::exit(2);
+    };
+    let id = resolve_app(&state, query);
+    apply_and_persist(&mut state, Message::UnpinApp(id), &config_path);
+    print_pinned(&state);
+    return;
+  }
+
+  if let Some(pos) = args.iter().position(|a| a == "--move-pinned") {
+    let (Some(query), Some(idx)) = (args.get(pos + 1), args.get(pos + 2)) else {
+      eprintln!("usage: dockyrs --move-pinned <app id or name> <index>");
+      std::process::exit(2);
+    };
+    let Ok(to) = idx.parse::<usize>() else {
+      eprintln!("index must be a non-negative integer");
+      std::process::exit(2);
+    };
+    let id = resolve_app(&state, query);
+    apply_and_persist(
+      &mut state,
+      Message::MovePinned { app: id, to },
+      &config_path,
+    );
+    print_pinned(&state);
+    return;
+  }
+
+  if args.iter().any(|a| a == "--pinned") {
+    print_pinned(&state);
+    return;
+  }
+
   let entries = dock_ui::build_entries(&state);
   tracing::info!(entries = entries.len(), "dock ready");
+}
+
+/// Resolve an app id or unique-name query to an app id, exiting on failure.
+fn resolve_app(state: &AppState, query: &str) -> String {
+  if let Some(app) = state.apps.iter().find(|a| a.id == query) {
+    return app.id.clone();
+  }
+  let matches = dock_ui::launcher_entries(state, query);
+  match matches.len() {
+    1 => matches[0].id.clone(),
+    0 => {
+      eprintln!("no app matching {query:?}");
+      std::process::exit(1);
+    }
+    n => {
+      eprintln!("ambiguous query {query:?}; matches: {n}");
+      for m in matches {
+        eprintln!("  - {} ({})", m.name, m.id);
+      }
+      std::process::exit(1);
+    }
+  }
+}
+
+/// Apply a message and execute any resulting commands (persisting config).
+fn apply_and_persist(state: &mut AppState, msg: Message, config_path: &std::path::Path) {
+  for cmd in state.update(msg) {
+    if let Command::SaveConfig(cfg) = cmd {
+      if let Err(e) = storage::save_config(config_path, &cfg) {
+        eprintln!("failed to save config: {e}");
+        std::process::exit(1);
+      }
+    }
+  }
+}
+
+/// Print the pinned apps in order (C-2).
+fn print_pinned(state: &AppState) {
+  println!("{} pinned", state.pinned.len());
+  for (i, id) in state.pinned.iter().enumerate() {
+    let name = state
+      .apps
+      .iter()
+      .find(|a| &a.id == id)
+      .map(|a| a.name.as_str());
+    match name {
+      Some(name) => println!("  {i}. {name} ({id})"),
+      None => println!("  {i}. {id} (unknown app)"),
+    }
+  }
 }
 
 /// Print the launcher entries matching `query` (C-1).
@@ -130,6 +234,8 @@ fn dispatch(backend: &dyn Platform, cmd: Command) -> Result<(), String> {
     Command::MinimizeWindow(id) => backend.minimize_window(id).map_err(|e| e.to_string()),
     Command::QuitApp(id) => backend.quit_app(&id).map_err(|e| e.to_string()),
     Command::SwitchWorkspace(id) => backend.switch_workspace(id).map_err(|e| e.to_string()),
+    // Config persistence is handled by the storage layer, not the backend.
+    Command::SaveConfig(_) => Ok(()),
   }
 }
 

@@ -22,3 +22,4 @@ dock-ui = { path = "crates/dock-ui" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 tracing = "0.1"
+directories = "5"

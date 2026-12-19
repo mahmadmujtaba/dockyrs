@@ -16,6 +16,8 @@ pub enum Message {
   PinApp(String),
   /// Unpin an app from the dock.
   UnpinApp(String),
+  /// Move a pinned app to a new index (order is preserved, C-2/C-9).
+  MovePinned { app: String, to: usize },
   /// Request to launch an app (C-1). Emits `Command::Launch`.
   LaunchApp(String),
   /// The shell reports the outcome of a launch request.

@@ -6,7 +6,9 @@
 
 use dock_platform::{AppId, WindowId, WorkspaceId};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use crate::config::Config;
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
   /// Launch an application by id (C-1).
   Launch(AppId),
@@ -18,4 +20,6 @@ pub enum Command {
   QuitApp(AppId),
   /// Switch to a workspace.
   SwitchWorkspace(WorkspaceId),
+  /// Persist the current configuration (pinned apps/order, settings).
+  SaveConfig(Box<Config>),
 }
