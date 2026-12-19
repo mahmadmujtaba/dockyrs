@@ -79,6 +79,44 @@ pub fn is_dock_visible(visible: bool) -> bool {
   visible
 }
 
+/// Render the dock entries with hover magnification (C-8).
+///
+/// Each entry is sized by `dock_core::animation::magnify_sizes` given the
+/// hovered index, so the hovered icon grows and neighbours taper.
+pub fn view_dock_magnified<M: 'static>(
+  entries: &[DockEntryView],
+  visible: bool,
+  hovered: Option<usize>,
+  cfg: dock_core::animation::MagnifyConfig,
+  amount: f64,
+) -> Element<'_, M> {
+  if !is_dock_visible(visible) {
+    return row![].into();
+  }
+  let sizes = dock_core::animation::magnify_sizes_with_amount(entries.len(), hovered, cfg, amount);
+  let mut row_widgets = row![].spacing(12).align_y(Alignment::End);
+  for (i, entry) in entries.iter().enumerate() {
+    let size = sizes.get(i).copied().unwrap_or(cfg.base_size);
+    let mut item = column![].spacing(2).align_x(Alignment::Center);
+    item = item.push(text(&entry.name).size((size * 0.25).max(8.0) as f32));
+    if shows_running_indicator(entry) {
+      item = item.push(text("•").size(12));
+    }
+    if entry.window_count > 1 {
+      item = item.push(container(text(entry.window_count.to_string()).size(10)).padding(1));
+    }
+    row_widgets = row_widgets.push(
+      container(item)
+        .width(Length::Fixed(size as f32))
+        .height(Length::Fixed(size as f32)),
+    );
+  }
+  container(row_widgets)
+    .width(Length::Shrink)
+    .padding(8)
+    .into()
+}
+
 /// Render the dock entries into an iced element (horizontal row).
 ///
 /// When `visible` is false (auto-hidden), nothing is rendered. Generic over the

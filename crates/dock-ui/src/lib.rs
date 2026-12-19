@@ -15,8 +15,8 @@ mod launcher;
 
 #[cfg(feature = "ui")]
 pub use dock_view::{
-  previews_visible, shows_running_indicator, view_dock, view_preview_list, view_window_list,
-  window_list_visible,
+  previews_visible, shows_running_indicator, view_dock, view_dock_magnified, view_preview_list,
+  view_window_list, window_list_visible,
 };
 
 #[cfg(feature = "ui")]
@@ -33,6 +33,12 @@ pub fn run_dock(state: AppState) -> iced::Result {
     previews: std::collections::HashMap<String, Vec<dock_core::preview::Preview>>,
     /// The app whose window list is exposed, with its windows (C-7).
     exposed: Option<(String, Vec<(dock_platform::WindowId, String)>)>,
+    /// Index of the hovered dock icon for magnification (C-8).
+    hovered_index: Option<usize>,
+    /// Magnification parameters (C-8).
+    magnify: dock_core::animation::MagnifyConfig,
+    /// Eased magnification amount 0..1 (C-8).
+    magnify_amount: dock_core::animation::Animation,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -59,11 +65,27 @@ pub fn run_dock(state: AppState) -> iced::Result {
         DockMessage::WindowActivated(_) | DockMessage::WindowMinimized(_) => {
           self.exposed = None;
         }
+        DockMessage::HoverIndex(index) => {
+          self.hovered_index = index;
+          // Ease magnification in when hovering, out when leaving.
+          self
+            .magnify_amount
+            .set_target(if index.is_some() { 1.0 } else { 0.0 });
+        }
+        DockMessage::Tick(delta_ms) => {
+          self.magnify_amount.advance(delta_ms);
+        }
       }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
-      let dock = view_dock(&self.entries, self.auto_hide.is_visible());
+      let dock = view_dock_magnified(
+        &self.entries,
+        self.auto_hide.is_visible(),
+        self.hovered_index,
+        self.magnify,
+        self.magnify_amount.value,
+      );
       // C-7: window list for an exposed multi-window app.
       if let Some((app, windows)) = &self.exposed {
         let count = self
@@ -106,6 +128,9 @@ pub fn run_dock(state: AppState) -> iced::Result {
         hover: dock_core::preview::HoverState::default(),
         previews: std::collections::HashMap::new(),
         exposed: None,
+        hovered_index: None,
+        magnify: dock_core::animation::MagnifyConfig::default(),
+        magnify_amount: dock_core::animation::Animation::new(0.0, 150.0),
       },
       iced::Task::none(),
     )
@@ -138,6 +163,10 @@ pub enum DockMessage {
   WindowActivated(dock_platform::WindowId),
   /// Minimize a window from the exposed list (C-7).
   WindowMinimized(dock_platform::WindowId),
+  /// Hovered dock icon index for magnification (C-8).
+  HoverIndex(Option<usize>),
+  /// Advance animations by `delta_ms` (C-8).
+  Tick(f64),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).

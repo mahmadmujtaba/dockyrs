@@ -60,6 +60,19 @@ fn main() {
     return;
   }
 
+  // C-8: show dock magnification sizes for a hovered index.
+  if let Some(pos) = args.iter().position(|a| a == "--magnify") {
+    let hovered: Option<usize> = args.get(pos + 1).and_then(|s| s.parse().ok());
+    let entries = dock_ui::build_entries(&state);
+    let cfg = dock_core::animation::MagnifyConfig::default();
+    let sizes = dock_core::animation::magnify_sizes(entries.len(), hovered, cfg);
+    println!("hovered: {hovered:?}");
+    for (i, (e, size)) in entries.iter().zip(sizes.iter()).enumerate() {
+      println!("  {i}: {} -> {:.1}px", e.name, size);
+    }
+    return;
+  }
+
   // C-7: expose all windows of an app (grouped under one dock item).
   if let Some(pos) = args.iter().position(|a| a == "--windows") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");

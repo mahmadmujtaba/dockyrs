@@ -1,5 +1,6 @@
 //! Platform-agnostic core: config, state, layout, and messages.
 
+pub mod animation;
 pub mod command;
 pub mod config;
 pub mod layout;
