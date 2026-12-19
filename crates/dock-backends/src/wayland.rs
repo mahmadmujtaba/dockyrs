@@ -26,6 +26,8 @@ pub struct WaylandBackend {
   x11_fallback: Option<crate::ewmh::Ewmh>,
   /// StatusNotifier tray over D-Bus, when a watcher exists.
   tray: Option<crate::tray::Tray>,
+  /// xdg-desktop-portal GlobalShortcuts client, when the portal exposes it.
+  portal_hotkeys: Option<crate::wayland_hotkeys::PortalHotkeys>,
 }
 
 impl WaylandBackend {
@@ -40,12 +42,14 @@ impl WaylandBackend {
       None
     };
     let tray = crate::tray::Tray::connect();
+    let portal_hotkeys = crate::wayland_hotkeys::PortalHotkeys::probe();
     Ok(Self {
       index,
       events,
       toplevels,
       x11_fallback,
       tray,
+      portal_hotkeys,
     })
   }
 
@@ -179,10 +183,16 @@ impl Platform for WaylandBackend {
     ))
   }
 
-  fn register_hotkeys(&self, _keys: &[Hotkey]) -> PlatformResult<()> {
-    // No portable Wayland hotkey API: wlroots compositors configure binds in
-    // compositor config, and xdg-desktop-portal GlobalShortcuts is not present
-    // on Cinnamon (or older GNOME/KDE). Reported as a documented limitation.
+  fn register_hotkeys(&self, keys: &[Hotkey]) -> PlatformResult<()> {
+    if keys.is_empty() {
+      return Ok(());
+    }
+    if let Some(portal) = &self.portal_hotkeys {
+      return portal.register(keys, self.events.sender());
+    }
+    // Other Waylands have no portable global hotkey API: wlroots compositors
+    // configure binds in compositor config; the GlobalShortcuts portal is not
+    // present on Cinnamon (or older GNOME/KDE).
     Err(PlatformError::Unsupported(
       "global hotkeys need xdg-desktop-portal GlobalShortcuts or compositor config".to_string(),
     ))
@@ -198,6 +208,9 @@ impl Platform for WaylandBackend {
     }
     if self.tray.is_some() {
       caps.push(Capability::Tray);
+    }
+    if self.portal_hotkeys.is_some() {
+      caps.push(Capability::Hotkeys);
     }
     caps
   }
@@ -241,6 +254,17 @@ mod tests {
     } else {
       assert!(matches!(
         backend.tray_items().unwrap_err(),
+        PlatformError::Unsupported(_)
+      ));
+    }
+    // Hotkeys need the GlobalShortcuts portal; without it, Unsupported.
+    if !caps.contains(&Capability::Hotkeys) {
+      let hk = vec![Hotkey {
+        keys: "Ctrl+Alt+F12".to_string(),
+        action: "test".to_string(),
+      }];
+      assert!(matches!(
+        backend.register_hotkeys(&hk).unwrap_err(),
         PlatformError::Unsupported(_)
       ));
     }

@@ -16,7 +16,7 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| P-1 | Linux — Wayland | Dock runs on wlroots/Sway **and** GNOME/KDE Wayland sessions; listed Wayland features work or have documented fallbacks. **[~] app discovery, capability probing, window control (wlr + XWayland/EWMH fallback), workspaces, tray (StatusNotifier), quit-app done; global hotkeys documented as unsupported on Wayland without a portal/compositor config.** |
+| P-1 | Linux — Wayland | Dock runs on wlroots/Sway **and** GNOME/KDE Wayland sessions; listed Wayland features work or have documented fallbacks. **[x] app discovery, capability probing, window control (wlr + XWayland/EWMH fallback), workspaces, tray (StatusNotifier), quit-app, hotkeys via xdg-desktop-portal GlobalShortcuts (where available; Unsupported otherwise).** |
 | P-2 | Linux — X11 | Dock runs on a standard X11 session (Xorg); listed X11 features work. **[x] app discovery, EWMH window control + workspaces, StatusNotifier tray, quit-app, global hotkeys (XGrabKey) done.** |
 | P-3 | macOS | Dock runs on the current and previous macOS major releases; listed features work. |
 | P-4 | Windows | Dock runs on Windows 10/11; listed features work. |

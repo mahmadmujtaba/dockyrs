@@ -30,6 +30,9 @@ pub mod x11_hotkeys;
 #[cfg(feature = "linux-wayland")]
 pub mod wayland_toplevel;
 
+#[cfg(feature = "linux-wayland")]
+pub mod wayland_hotkeys;
+
 /// Select the backend for the current OS and enabled features.
 ///
 /// Returns an error when the current OS has no enabled backend, so the binary
