@@ -56,4 +56,10 @@ pub enum Message {
   PreviewFocus(WindowId),
   /// Pressing a preview's minimize control minimizes that window.
   PreviewMinimize(WindowId),
+  /// Expose all windows of an app (C-7); empty string clears it.
+  ExposeWindows(String),
+  /// Pick a window from the exposed list: focus it and clear the exposure.
+  WindowActivated(WindowId),
+  /// Minimize a window from the exposed list.
+  WindowMinimized(WindowId),
 }

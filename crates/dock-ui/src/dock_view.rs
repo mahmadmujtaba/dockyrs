@@ -11,6 +11,33 @@ pub fn previews_visible(hover: &HoverState) -> bool {
   hover.previews_due()
 }
 
+/// Whether a window list should be shown for an app (C-7).
+///
+/// The list is shown for a multi-window app that is currently exposed.
+pub fn window_list_visible(window_count: usize, exposed: bool) -> bool {
+  exposed && window_count > 1
+}
+
+/// Render the exposed window list for an app (C-7): one row per window with
+/// a click to focus and a control to minimize it.
+pub fn view_window_list<'a, M: 'static + Clone>(
+  windows: &'a [(dock_platform::WindowId, String)],
+  on_focus: impl Fn(dock_platform::WindowId) -> M + 'a,
+  on_minimize: impl Fn(dock_platform::WindowId) -> M + 'a,
+) -> Element<'a, M> {
+  let mut items = column![].spacing(4).padding(8);
+  for (id, title) in windows {
+    let focus = button(text(title).size(12))
+      .width(Length::Fill)
+      .on_press(on_focus(*id));
+    let minimize = button(text("–").size(12))
+      .padding(2)
+      .on_press(on_minimize(*id));
+    items = items.push(row![focus, minimize].spacing(4).align_y(Alignment::Center));
+  }
+  container(items).padding(4).into()
+}
+
 /// Render an explicit list of previews with focus/minimize controls (C-6).
 ///
 /// `on_focus`/`on_minimize` build the messages for each preview's actions.
@@ -121,6 +148,13 @@ mod tests {
   fn visibility_flag_controls_rendering() {
     assert!(is_dock_visible(true));
     assert!(!is_dock_visible(false));
+  }
+
+  #[test]
+  fn window_list_only_for_multi_window_exposed_apps() {
+    assert!(window_list_visible(3, true));
+    assert!(!window_list_visible(3, false));
+    assert!(!window_list_visible(1, true));
   }
 
   #[test]

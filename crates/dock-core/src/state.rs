@@ -47,6 +47,8 @@ pub struct AppState {
   pub hover: HoverState,
   /// Window previews by app id (C-6).
   pub previews: HashMap<String, Vec<Preview>>,
+  /// The app whose window list is currently exposed (C-7).
+  pub exposed_app: Option<String>,
 }
 
 impl AppState {
@@ -67,6 +69,7 @@ impl AppState {
       auto_hide,
       hover: HoverState::default(),
       previews: HashMap::new(),
+      exposed_app: None,
     }
   }
 
@@ -136,6 +139,11 @@ impl AppState {
     }
 
     items
+  }
+
+  /// All windows belonging to an app (C-7 grouping).
+  pub fn windows_for(&self, app: &str) -> Vec<&WindowInfo> {
+    self.windows.iter().filter(|w| w.app == app).collect()
   }
 
   /// Mirror the pinned list into the config and emit a save command (C-2).
@@ -235,6 +243,17 @@ impl AppState {
       }
       Message::PreviewFocus(window) => commands.push(Command::FocusWindow(window)),
       Message::PreviewMinimize(window) => commands.push(Command::MinimizeWindow(window)),
+      // C-7: expose all windows of an app, and act on an individual window.
+      Message::ExposeWindows(app) => {
+        self.exposed_app = if app.is_empty() { None } else { Some(app) };
+      }
+      Message::WindowActivated(window) => {
+        self.exposed_app = None;
+        commands.push(Command::FocusWindow(window));
+      }
+      Message::WindowMinimized(window) => {
+        commands.push(Command::MinimizeWindow(window));
+      }
       Message::WindowEvent(event) => self.apply_window_event(event),
     }
     commands
@@ -279,6 +298,47 @@ mod tests {
       minimized: false,
       focused: false,
     }
+  }
+
+  #[test]
+  fn multi_window_app_groups_under_one_item_and_exposes_all_windows() {
+    let mut state = AppState::new(Config::default());
+    state.update(Message::SetApps(vec![app("firefox")]));
+    state.update(Message::SetWindows(vec![
+      win(1, "firefox"),
+      win(2, "firefox"),
+      win(3, "firefox"),
+      win(4, "terminal"),
+    ]));
+
+    // One dock item for the 3-window app, with a count of 3.
+    let items = state.dock_items();
+    let firefox = items.iter().find(|i| i.app.id == "firefox").unwrap();
+    assert_eq!(firefox.window_count, 3);
+    assert_eq!(items.iter().filter(|i| i.app.id == "firefox").count(), 1);
+
+    // Exposing shows all of its windows.
+    assert_eq!(state.windows_for("firefox").len(), 3);
+    state.update(Message::ExposeWindows("firefox".into()));
+    assert_eq!(state.exposed_app.as_deref(), Some("firefox"));
+
+    // Picking a window focuses it and clears the exposure.
+    assert_eq!(
+      state.update(Message::WindowActivated(2)),
+      vec![Command::FocusWindow(2)]
+    );
+    assert!(state.exposed_app.is_none());
+
+    // Minimizing from the exposed list emits a minimize command.
+    assert_eq!(
+      state.update(Message::WindowMinimized(1)),
+      vec![Command::MinimizeWindow(1)]
+    );
+
+    // Clearing with an empty app name.
+    state.update(Message::ExposeWindows("firefox".into()));
+    state.update(Message::ExposeWindows(String::new()));
+    assert!(state.exposed_app.is_none());
   }
 
   #[test]

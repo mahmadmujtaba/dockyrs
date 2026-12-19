@@ -14,7 +14,10 @@ mod dock_view;
 mod launcher;
 
 #[cfg(feature = "ui")]
-pub use dock_view::{previews_visible, shows_running_indicator, view_dock, view_preview_list};
+pub use dock_view::{
+  previews_visible, shows_running_indicator, view_dock, view_preview_list, view_window_list,
+  window_list_visible,
+};
 
 #[cfg(feature = "ui")]
 pub use launcher::{Launcher, LauncherMessage};
@@ -28,6 +31,8 @@ pub fn run_dock(state: AppState) -> iced::Result {
     auto_hide: dock_core::layout::AutoHide,
     hover: dock_core::preview::HoverState,
     previews: std::collections::HashMap<String, Vec<dock_core::preview::Preview>>,
+    /// The app whose window list is exposed, with its windows (C-7).
+    exposed: Option<(String, Vec<(dock_platform::WindowId, String)>)>,
   }
   impl DockApp {
     fn update(&mut self, msg: DockMessage) -> iced::Task<DockMessage> {
@@ -44,11 +49,38 @@ pub fn run_dock(state: AppState) -> iced::Result {
         DockMessage::PreviewFocus(_) | DockMessage::PreviewMinimize(_) => {
           // Commands are dispatched by the host (see dock-core Message).
         }
+        DockMessage::ExposeWindows(app, windows) => {
+          self.exposed = if app.is_empty() {
+            None
+          } else {
+            Some((app, windows))
+          };
+        }
+        DockMessage::WindowActivated(_) | DockMessage::WindowMinimized(_) => {
+          self.exposed = None;
+        }
       }
       iced::Task::none()
     }
     fn view(&self) -> iced::Element<'_, DockMessage> {
       let dock = view_dock(&self.entries, self.auto_hide.is_visible());
+      // C-7: window list for an exposed multi-window app.
+      if let Some((app, windows)) = &self.exposed {
+        let count = self
+          .entries
+          .iter()
+          .find(|e| &e.id == app)
+          .map(|e| e.window_count)
+          .unwrap_or(windows.len());
+        if window_list_visible(count, true) {
+          let list = view_window_list::<DockMessage>(
+            windows,
+            DockMessage::WindowActivated,
+            DockMessage::WindowMinimized,
+          );
+          return iced::widget::column![list, dock].into();
+        }
+      }
       if previews_visible(&self.hover) {
         if let Some(app) = &self.hover.app {
           if let Some(previews) = self.previews.get(app) {
@@ -73,6 +105,7 @@ pub fn run_dock(state: AppState) -> iced::Result {
         auto_hide: auto_hide.clone(),
         hover: dock_core::preview::HoverState::default(),
         previews: std::collections::HashMap::new(),
+        exposed: None,
       },
       iced::Task::none(),
     )
@@ -99,6 +132,12 @@ pub enum DockMessage {
   PreviewFocus(dock_platform::WindowId),
   /// Click a preview's minimize control (C-6).
   PreviewMinimize(dock_platform::WindowId),
+  /// Expose an app's windows (C-7); empty app clears it.
+  ExposeWindows(String, Vec<(dock_platform::WindowId, String)>),
+  /// Pick a window from the exposed list (C-7).
+  WindowActivated(dock_platform::WindowId),
+  /// Minimize a window from the exposed list (C-7).
+  WindowMinimized(dock_platform::WindowId),
 }
 
 /// Run the iced launcher for the given app state (features C-1, C-2).

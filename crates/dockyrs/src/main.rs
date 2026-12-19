@@ -60,6 +60,13 @@ fn main() {
     return;
   }
 
+  // C-7: expose all windows of an app (grouped under one dock item).
+  if let Some(pos) = args.iter().position(|a| a == "--windows") {
+    let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
+    print_windows(&mut state, query);
+    return;
+  }
+
   // C-6 previews: drive hover -> 250ms budget -> build previews with thumbnails.
   if let Some(pos) = args.iter().position(|a| a == "--previews") {
     let query = args.get(pos + 1).map(String::as_str).unwrap_or("");
@@ -186,6 +193,37 @@ fn run_ui(state: AppState, config_path: PathBuf) {
     let _ = (&state, &config_path);
     eprintln!("built without the `ui` feature; run with --features ui");
     std::process::exit(2);
+  }
+}
+
+/// Print the grouped windows for an app (C-7).
+fn print_windows(state: &mut AppState, query: &str) {
+  let app = if query.is_empty() {
+    state
+      .windows
+      .iter()
+      .find(|w| !w.app.is_empty())
+      .map(|w| w.app.clone())
+      .unwrap_or_default()
+  } else {
+    resolve_app(state, query)
+  };
+  if app.is_empty() {
+    eprintln!("no running app");
+    std::process::exit(1);
+  }
+
+  state.update(Message::ExposeWindows(app.clone()));
+  let windows = state.windows_for(&app);
+  println!("{app}: {} window(s)", windows.len());
+  for w in windows {
+    println!(
+      "  - [{}] {}{}{}",
+      w.id,
+      w.title,
+      if w.focused { " (focused)" } else { "" },
+      if w.minimized { " (minimized)" } else { "" },
+    );
   }
 }
 
