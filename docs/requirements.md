@@ -2,58 +2,90 @@
 
 > `dockyrs` is a cross-platform dock application for Linux, macOS, and Windows.
 
-All listed features are in scope — there is no MVP split. Cross-platform support is a primary, non-negotiable requirement.
+All listed features are in scope — there is no MVP split. Cross-platform support is a
+primary, non-negotiable requirement. Each feature has a stable ID and measurable
+acceptance criteria so progress can be tracked.
+
+## Status legend
+
+- `[ ]` Not started
+- `[~]` In progress
+- `[x]` Done
 
 ## 1. Target Platforms
 
-- **Linux** — X11 and Wayland
-- **macOS**
-- **Windows**
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| P-1 | Linux — X11 | Dock runs on a standard X11 session (Xorg); listed X11 features work. |
+| P-2 | Linux — Wayland | Dock runs on wlroots/Sway **and** GNOME/KDE Wayland sessions; listed Wayland features work or have documented fallbacks. |
+| P-3 | macOS | Dock runs on the current and previous macOS major releases; listed features work. |
+| P-4 | Windows | Dock runs on Windows 10/11; listed features work. |
+| P-5 | Consistent cross-platform behavior | Every feature in this document is either implemented or has an explicit documented limitation per OS. Unsupported OSes fail fast at startup with a clear error. |
 
 ## 2. Core
 
-- App launcher with icons, pinned apps, and running apps
-- Auto-hide and always-visible modes; configurable dock position (edges/corners)
-- Window previews on hover; click to focus or minimize
-- Smart grouping for apps with multiple windows
-- Dock magnification and smooth animations
-- Drag-and-drop reorder and pinning
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| C-1 | App launcher | Dock lists installed apps discovered from the OS app registry on all three platforms; launching an app starts it within 500ms. |
+| C-2 | Pinned apps | Users can pin/unpin apps; pin state persists across restarts; order is preserved. |
+| C-3 | Running apps | Running apps appear automatically and indicate running state visually (dot/indicator). |
+| C-4 | Auto-hide & always-visible | Both modes configurable; auto-hide triggers within 150ms of pointer at the screen edge; hides again within 150ms of pointer leaving. |
+| C-5 | Dock position | Dock can be placed on any screen edge and at corners; position is configurable per display. |
+| C-6 | Window previews | Hovering an app shows thumbnails of its windows within 250ms; clicking a preview focuses that window; a minimize control minimizes it. |
+| C-7 | Multi-window grouping | Apps with multiple windows show one dock item with a count badge; hovering/clicking exposes all windows. |
+| C-8 | Magnification & animation | Icon magnification on hover plus smooth open/close transitions; animations hold 60fps on a 1080p+ display. |
+| C-9 | Drag-and-drop | Users can drag to reorder pinned items and drag app icons to pin/unpin; drop target feedback shown; order persists. |
 
 ## 3. Navigation
 
-- Workspaces / virtual desktops switcher
-- Per-app window list with quick focus
-- Alt-Tab integration
-- Minimize-to-dock and unminimize animations
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| N-1 | Workspace switcher | Shows all workspaces with the current one highlighted; clicking switches within 150ms; updates live when workspaces change. |
+| N-2 | Per-app window list | Clicking an app with multiple windows opens its window list; selecting a window focuses it within 150ms. |
+| N-3 | Alt-Tab integration | Dock participates in the OS Alt-Tab/app-switcher flow or provides an equivalent switcher that lists dock-managed windows. |
+| N-4 | Minimize / unminimize | Minimizing a window animates it into its dock item; restoring animates it back out; state stays consistent with the OS. |
 
 ## 4. Customization
 
-- Themes, icon packs, blur/transparency, icon size, and spacing
-- Multi-monitor support with per-display configuration
-- DPI-aware scaling
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| U-1 | Themes & icon packs | Users can select a theme and icon pack; changes apply live without restart; at least 2 built-in themes ship. |
+| U-2 | Appearance controls | Icon size, spacing, blur, and transparency are adjustable in config; each takes effect live. |
+| U-3 | Multi-monitor | One dock surface per display; each display has independent position/appearance settings; unplugging/plugging displays updates surfaces without restart. |
+| U-4 | DPI-aware scaling | Dock is correctly sized and crisp at 100%, 150%, and 200% display scaling on all three platforms. |
 
 ## 5. System Integration
 
-- Right-click app menus (quit, pin, new window)
-- Taskbar integration and system tray/status area
-- Notification badge counts
-- Optional widgets: battery, clock, quick toggles
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| S-1 | Right-click menus | Right-clicking an app offers quit, pin/unpin, and new-window actions (where the OS supports them); menu actions take effect within 500ms. |
+| S-2 | Taskbar & tray | Dock surfaces system tray/status icons and reflects taskbar state; tray clicks activate the owning app. |
+| S-3 | Notification badges | Apps with unread notifications show a badge count; badge clears when the app's notifications are read/dismissed. |
+| S-4 | Widgets | Battery, clock, and quick-toggle widgets are available; each shows live, accurate data and updates within 1s of change. |
 
 ## 6. Performance & Reliability
 
-- Low CPU and memory usage
-- Smooth 60fps animations
-- Native behavior on all three platforms
-- Error recovery, single-instance behavior, persistent configuration
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| R-1 | Resource usage | Idle CPU < 2% and resident memory < 150MB on all three platforms (measured after 10 minutes idle). |
+| R-2 | Animation frame rate | Animations sustain ≥ 60fps on a 1080p+ display (measured with a frame-time trace). |
+| R-3 | Native behavior | Dock uses each OS's native window, tray, and accessibility mechanisms where applicable; no "non-native" workarounds in shipping code. |
+| R-4 | Error recovery | A failing backend call or plugin never terminates the dock; errors are logged and surfaced non-fatally; the dock recovers and remains usable. |
+| R-5 | Single instance | Launching a second instance focuses/forwards to the running instance instead of starting a duplicate. |
+| R-6 | Configuration persistence | All user settings survive restart and are reloaded correctly; no data loss on crash. |
 
 ## 7. Extensibility
 
-- Plugins / docklets
-- Human-editable config file
-- CLI and scripting API
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| E-1 | Plugins / docklets | Users can install a WASM plugin from config/directory; the plugin loads, runs sandboxed, and can be enabled/disabled without restart. |
+| E-2 | Config file | Config is a human-editable TOML file; invalid config produces a clear error and falls back to safe defaults instead of crashing; valid changes hot-reload. |
+| E-3 | CLI & scripting API | A CLI exposes dock control (e.g. launch, list state) and a documented scripting API is available; documented with examples. |
 
 ## 8. Polish & Accessibility
 
-- Keyboard navigation
-- Accessibility support (screen readers)
-- Onboarding and sensible defaults
+| ID | Feature | Acceptance criteria |
+|---|---|---|
+| A-1 | Keyboard navigation | The dock and its menus are fully usable from the keyboard (focus, select, activate) with documented shortcuts. |
+| A-2 | Screen-reader accessibility | Dock items, labels, and states are exposed to the OS accessibility API and announced correctly on all three platforms. |
+| A-3 | Onboarding & defaults | First run presents an onboarding flow and sensible defaults; onboarding can be skipped and re-run from settings. |
