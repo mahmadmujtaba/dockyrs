@@ -242,6 +242,10 @@ impl AppState {
         self.auto_hide.set_enabled(config.dock.auto_hide);
         self.config = config;
       }
+      Message::SetAppearance(appearance) => {
+        self.config.appearance = appearance;
+        commands.push(Command::SaveConfig(Box::new(self.config.clone())));
+      }
       Message::SetAutoHide(enabled) => {
         self.config.dock.auto_hide = enabled;
         self.auto_hide.set_enabled(enabled);

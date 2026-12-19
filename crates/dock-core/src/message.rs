@@ -46,6 +46,8 @@ pub enum Message {
   SetBadge { app: String, count: u32 },
   /// Configuration reloaded from disk.
   ApplyConfig(Config),
+  /// Update the appearance (theme/icon pack/sizes) live and persist it (U-1/U-2).
+  SetAppearance(crate::config::AppearanceConfig),
   /// An OS window event.
   WindowEvent(WindowEvent),
   /// Set auto-hide mode directly (C-4) and persist it.

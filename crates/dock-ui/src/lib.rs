@@ -327,6 +327,49 @@ pub struct DockEntryView {
   pub badge: u32,
 }
 
+/// A render-ready theme option (U-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeOption {
+  pub id: String,
+  pub name: String,
+  pub selected: bool,
+}
+
+/// List the built-in themes, flagging the configured one (U-1).
+pub fn theme_options(state: &AppState) -> Vec<ThemeOption> {
+  let current = &state.config.appearance.theme;
+  dock_core::theme::Theme::builtins()
+    .into_iter()
+    .map(|t| ThemeOption {
+      selected: &t.id == current,
+      id: t.id,
+      name: t.name,
+    })
+    .collect()
+}
+
+/// List the built-in icon packs, flagging the configured one (U-1).
+pub fn icon_pack_options(state: &AppState) -> Vec<ThemeOption> {
+  let current = &state.config.appearance.icon_pack;
+  dock_core::theme::IconPack::builtins()
+    .into_iter()
+    .map(|p| ThemeOption {
+      selected: &p.id == current,
+      id: p.id,
+      name: p.name,
+    })
+    .collect()
+}
+
+/// Resolve the effective appearance for a display at its DPI scale (U-1..U-4).
+pub fn resolved_appearance(
+  state: &AppState,
+  display: &str,
+  scale_factor: f64,
+) -> dock_core::theme::ResolvedAppearance {
+  dock_core::theme::appearance_for_display(&state.config, display, scale_factor)
+}
+
 /// A render-ready workspace switch entry (N-1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceEntryView {
@@ -406,6 +449,50 @@ mod tests {
   use dock_core::config::Config;
   use dock_core::message::Message;
   use dock_platform::{AppInfo, WindowInfo};
+
+  #[test]
+  fn theme_and_icon_pack_options_mark_selection() {
+    let mut state = AppState::new(Config::default());
+    let themes = theme_options(&state);
+    assert!(themes.len() >= 2);
+    assert!(themes.iter().find(|t| t.id == "default").unwrap().selected);
+    assert!(!themes.iter().find(|t| t.id == "light").unwrap().selected);
+
+    // Applying a new theme (live) updates the selection.
+    let mut appearance = state.config.appearance.clone();
+    appearance.theme = "light".into();
+    state.update(Message::SetAppearance(appearance));
+    let themes = theme_options(&state);
+    assert!(themes.iter().find(|t| t.id == "light").unwrap().selected);
+
+    let packs = icon_pack_options(&state);
+    assert!(packs.len() >= 2);
+    assert!(packs.iter().find(|p| p.id == "system").unwrap().selected);
+  }
+
+  #[test]
+  fn resolved_appearance_honours_display_dpi_and_overrides() {
+    let mut state = AppState::new(Config::default());
+    // 200% display: 48px icons -> 96px, spacing 8 -> 16.
+    let r = resolved_appearance(&state, "DP-1", 2.0);
+    assert_eq!(r.icon_size, 96);
+    assert_eq!(r.spacing, 16);
+
+    // Per-display override (U-3).
+    state.config.displays.insert(
+      "HDMI-1".into(),
+      dock_core::config::DisplayConfig {
+        position: None,
+        theme: Some("midnight".into()),
+        icon_size: Some(32),
+        spacing: None,
+        scale_factor: None,
+      },
+    );
+    let r = resolved_appearance(&state, "HDMI-1", 1.0);
+    assert_eq!(r.theme.id, "midnight");
+    assert_eq!(r.icon_size, 32);
+  }
 
   #[test]
   fn workspace_switcher_highlights_current_and_updates_live() {

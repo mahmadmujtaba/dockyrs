@@ -94,6 +94,55 @@ fn main() {
     return;
   }
 
+  // U-1: theme change (live + persist).
+  if let Some(pos) = args.iter().position(|a| a == "--theme") {
+    let Some(theme) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --theme <id>");
+      std::process::exit(2);
+    };
+    let mut appearance = state.config.appearance.clone();
+    appearance.theme = theme.clone();
+    apply_and_persist(&mut state, Message::SetAppearance(appearance), &config_path);
+    println!("theme = {}", state.config.appearance.theme);
+    return;
+  }
+
+  // U-1: icon pack change (live + persist).
+  if let Some(pos) = args.iter().position(|a| a == "--icon-pack") {
+    let Some(pack) = args.get(pos + 1) else {
+      eprintln!("usage: dockyrs --icon-pack <id>");
+      std::process::exit(2);
+    };
+    let mut appearance = state.config.appearance.clone();
+    appearance.icon_pack = pack.clone();
+    apply_and_persist(&mut state, Message::SetAppearance(appearance), &config_path);
+    println!("icon_pack = {}", state.config.appearance.icon_pack);
+    return;
+  }
+
+  // U-1..U-4: show the resolved appearance (optionally at a DPI scale).
+  if let Some(pos) = args.iter().position(|a| a == "--appearance") {
+    let scale = args
+      .get(pos + 1)
+      .and_then(|s| s.parse::<f64>().ok())
+      .unwrap_or(1.0);
+    let r = dock_core::theme::resolve_appearance(&state.config.appearance, scale);
+    println!("theme: {} ({})", r.theme.id, r.theme.name);
+    println!("icon_pack: {} ({})", r.icon_pack.id, r.icon_pack.name);
+    println!("icon_size: {}px (scale {scale})", r.icon_size);
+    println!("spacing: {}px", r.spacing);
+    println!("blur: {}  transparency: {:.2}", r.blur, r.transparency);
+    println!(
+      "themes: {}",
+      dock_core::theme::Theme::builtins()
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+    );
+    return;
+  }
+
   // N-3: app switcher over dock-managed windows.
   if args.iter().any(|a| a == "--switcher") {
     state.update(Message::SwitcherOpen);

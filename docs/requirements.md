@@ -49,10 +49,10 @@ acceptance criteria so progress can be tracked.
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| U-1 | Themes & icon packs | Users can select a theme and icon pack; changes apply live without restart; at least 2 built-in themes ship. |
-| U-2 | Appearance controls | Icon size, spacing, blur, and transparency are adjustable in config; each takes effect live. |
-| U-3 | Multi-monitor | One dock surface per display; each display has independent position/appearance settings; unplugging/plugging displays updates surfaces without restart. |
-| U-4 | DPI-aware scaling | Dock is correctly sized and crisp at 100%, 150%, and 200% display scaling on all three platforms. |
+| U-1 | Themes & icon packs | Users can select a theme and icon pack; changes apply live without restart; at least 2 built-in themes ship. **[x] 3 built-in themes + 2 icon packs, `theme`/`icon_pack` config, `SetAppearance` live+persist, `theme_options`/`icon_pack_options` view-models, `--theme`/`--icon-pack`.** |
+| U-2 | Appearance controls | Icon size, spacing, blur, and transparency are adjustable in config; each takes effect live. **[x] `AppearanceConfig` fields + `SetAppearance` live apply + `resolve_appearance` (clamps transparency); `--appearance` CLI.** |
+| U-3 | Multi-monitor | One dock surface per display; each display has independent position/appearance settings; unplugging/plugging displays updates surfaces without restart. **[~] per-display overrides (position/theme/icon_size/spacing/scale_factor) + `appearance_for_display`; live hotplug events pending (needs backend display events).** |
+| U-4 | DPI-aware scaling | Dock is correctly sized and crisp at 100%, 150%, and 200% display scaling on all three platforms. **[x] `scale_for_dpi` + per-display `scale_factor`, resolved icon size/spacing scale at 100/150/200% (verified 48→72→96, 8→12→16); tests.** |
 
 ## 5. System Integration
 

@@ -10,3 +10,4 @@ pub mod preview;
 pub mod state;
 pub mod storage;
 pub mod switcher;
+pub mod theme;

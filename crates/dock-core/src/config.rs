@@ -20,6 +20,14 @@ pub struct Config {
 pub struct DisplayConfig {
   /// Position on this display (edge or corner). Overrides `dock.position`.
   pub position: Option<String>,
+  /// Theme id override on this display (U-3).
+  pub theme: Option<String>,
+  /// Icon size override in logical pixels (U-3).
+  pub icon_size: Option<u32>,
+  /// Spacing override in logical pixels (U-3).
+  pub spacing: Option<u32>,
+  /// DPI scale factor for this display, e.g. 1.0, 1.5, 2.0 (U-4).
+  pub scale_factor: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +55,8 @@ impl Default for DockConfig {
 #[serde(default)]
 pub struct AppearanceConfig {
   pub theme: String,
+  /// Icon pack id (U-1).
+  pub icon_pack: String,
   pub icon_size: u32,
   pub spacing: u32,
   pub blur: bool,
@@ -57,6 +67,7 @@ impl Default for AppearanceConfig {
   fn default() -> Self {
     Self {
       theme: "default".to_string(),
+      icon_pack: "system".to_string(),
       icon_size: 48,
       spacing: 8,
       blur: true,
